@@ -4,27 +4,31 @@ use crate::mail::{size_label, Compose, ComposeKind};
 use crate::service::Request;
 use eframe::egui::*;
 
-fn line(ui: &mut Ui, caption: &str, text: &mut String, hint: &str, editable: bool) {
+fn line(ui: &mut Ui, caption: &str, text: &mut String, hint: &str, editable: bool) -> Response {
     ui.horizontal(|ui| {
         ui.add_sized([68., 34.], Label::new(label(caption)).halign(Align::Min));
         if editable {
-            input(ui, text, hint);
+            input(ui, text, hint)
         } else {
-            ui.label(text.as_str());
+            ui.label(text.as_str())
         }
-    });
+    })
+    .inner
 }
 
-fn message_fields(ui: &mut Ui, form: &mut Compose) -> anyhow::Result<()> {
+fn message_fields(ui: &mut Ui, form: &mut Compose, opening: bool) -> anyhow::Result<()> {
     let reply = matches!(form.kind, ComposeKind::Reply(_));
     let forward = matches!(form.kind, ComposeKind::Forward(_));
-    line(
+    let to = line(
         ui,
         "To",
         &mut form.to,
         "name@example.org, person@example.org",
         !reply,
     );
+    if opening && !reply {
+        to.request_focus();
+    }
     line(ui, "Cc", &mut form.cc, "Copy recipients", true);
     line(ui, "Bcc", &mut form.bcc, "Blind copy recipients", true);
     line(
@@ -86,18 +90,24 @@ fn message_fields(ui: &mut Ui, form: &mut Compose) -> anyhow::Result<()> {
     } else {
         "Write your message"
     };
-    ui.add(
+    let body = ui.add(
         TextEdit::multiline(&mut form.text)
             .hint_text(hint)
             .desired_width(f32::INFINITY)
             .desired_rows(13)
             .margin(Margin::same(14)),
     );
+    if opening && reply {
+        body.request_focus();
+    }
     Ok(())
 }
 
-fn event_fields(ui: &mut Ui, form: &mut EventForm) {
-    line(ui, "Title", &mut form.title, "Event title", true);
+fn event_fields(ui: &mut Ui, form: &mut EventForm, opening: bool) {
+    let title = line(ui, "Title", &mut form.title, "Event title", true);
+    if opening {
+        title.request_focus();
+    }
     line(ui, "Location", &mut form.location, "Optional", true);
     ui.add_space(6.);
     ui.label(muted("Times use your computer’s local time zone."));
@@ -134,12 +144,15 @@ fn event_fields(ui: &mut Ui, form: &mut EventForm) {
 }
 
 impl Outlook {
-    pub(super) fn edit(&mut self, ctx: &Context) {
+    pub(super) fn edit(&mut self, ctx: &Context, opening: bool) {
         let Some(editor) = &mut self.editor else {
             return;
         };
         let mut submit = None;
         let mut discard = false;
+        let save = self.busy.is_none()
+            && self.confirm.is_none()
+            && ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::S));
         CentralPanel::default()
             .frame(Frame::new().fill(WHITE).inner_margin(24))
             .show(ctx, |ui| {
@@ -169,9 +182,10 @@ impl Outlook {
                                     .clicked();
                                 let draft =
                                     matches!(form.kind, ComposeKind::New | ComposeKind::Draft(_))
-                                        && ui
+                                        && (ui
                                             .button(format!("{}  Save draft", icon::FLOPPY_DISK))
-                                            .clicked();
+                                            .clicked()
+                                            || save);
                                 if send || draft {
                                     match form.validate(send) {
                                         Ok(()) => {
@@ -183,7 +197,7 @@ impl Outlook {
                                 }
                             }
                             Editor::Event(form) => {
-                                if ui.add(primary("Save event")).clicked() {
+                                if ui.add(primary("Save event")).clicked() || save {
                                     match form.times() {
                                         Ok(_) => submit = Some(Request::SaveEvent(form.clone())),
                                         Err(error) => self.error = Some(error.to_string()),
@@ -198,11 +212,11 @@ impl Outlook {
                         .id_salt("editor")
                         .show(ui, |ui| match editor {
                             Editor::Letter(form) => {
-                                if let Err(error) = message_fields(ui, form) {
+                                if let Err(error) = message_fields(ui, form, opening) {
                                     self.error = Some(error.to_string());
                                 }
                             }
-                            Editor::Event(form) => event_fields(ui, form),
+                            Editor::Event(form) => event_fields(ui, form, opening),
                         });
                 });
             });

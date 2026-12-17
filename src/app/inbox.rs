@@ -3,6 +3,8 @@ use crate::mail::{addresses, size_label, Compose, Detail, Folder, Message};
 use crate::service::{Change, Request};
 use eframe::egui::*;
 
+pub(super) const SPLIT_WIDTH: f32 = 810.;
+
 fn row(ui: &mut Ui, msg: &Message, folder: Folder, selected: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 92.), Sense::click());
     if !ui.is_rect_visible(rect) {
@@ -90,6 +92,7 @@ fn actions(
     msg: &Message,
     folder: Folder,
     detail: &Detail,
+    account: &str,
 ) -> (Option<Compose>, Option<Change>) {
     let mut compose = None;
     let mut change = None;
@@ -109,6 +112,12 @@ fn actions(
                     .clicked()
             {
                 compose = Some(Compose::reply(msg));
+            }
+            if folder != Folder::Sent
+                && !msg.reply_copies(account).is_empty()
+                && ui.button("Reply all").clicked()
+            {
+                compose = Some(Compose::reply_all(msg, account));
             }
             if ui
                 .button(format!("{}  Forward", icon::ARROW_BEND_UP_RIGHT))
@@ -179,7 +188,7 @@ pub(super) fn web_link(ui: &mut Ui, link: Option<&str>) {
 
 impl Outlook {
     pub(super) fn inbox(&mut self, ctx: &Context) {
-        let compact = ctx.screen_rect().width() < 810.;
+        let compact = ctx.screen_rect().width() < SPLIT_WIDTH;
         if compact && self.detail.is_none() {
             CentralPanel::default()
                 .frame(Frame::new().fill(WHITE))
@@ -237,6 +246,7 @@ impl Outlook {
                     let width = ui.available_width() - if clear { 72. } else { 36. };
                     let field = ui.add(
                         TextEdit::singleline(&mut self.filter)
+                            .id(Id::new("mail-filter"))
                             .desired_width(width - 20.)
                             .hint_text("Filter loaded mail")
                             .margin(Margin::symmetric(9, 8)),
@@ -352,7 +362,9 @@ impl Outlook {
         let mut next = None;
         if self.can_write() {
             let (compose, change) = ui
-                .add_enabled_ui(idle, |ui| actions(ui, msg, self.messages.folder, detail))
+                .add_enabled_ui(idle, |ui| {
+                    actions(ui, msg, self.messages.folder, detail, &self.account)
+                })
                 .inner;
             if let Some(form) = compose {
                 self.editor = Some(Editor::Letter(form));
@@ -398,10 +410,11 @@ impl Outlook {
                     ui.add_space(4.);
                     ui.horizontal_wrapped(|ui| {
                         for file in &detail.attachments {
+                            let name = file.filename();
                             let caption = format!(
                                 "{}  {}  ·  {}",
                                 icon::PAPERCLIP,
-                                file.name,
+                                name,
                                 size_label(file.size)
                             );
                             let button = ui
@@ -409,12 +422,12 @@ impl Outlook {
                                     idle && file.downloadable(),
                                     Button::new(caption).truncate(),
                                 )
-                                .on_hover_text(format!("Save {}", file.name))
+                                .on_hover_text(format!("Save {name}"))
                                 .on_disabled_hover_text("Open this attachment in Outlook.");
                             if button.clicked() {
                                 if let Some(path) = rfd::FileDialog::new()
                                     .set_title("Save attachment")
-                                    .set_file_name(file.filename())
+                                    .set_file_name(name)
                                     .save_file()
                                 {
                                     next = Some(Request::Download {

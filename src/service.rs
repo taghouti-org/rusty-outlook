@@ -256,6 +256,32 @@ impl Backend {
 mod tests {
     use super::*;
     #[test]
+    fn paging_keeps_the_original_order_and_deduplicates_messages() {
+        let item = |id: &str| Message {
+            id: id.into(),
+            ..Default::default()
+        };
+        let mut messages = Messages {
+            items: vec![item("first"), item("second")],
+            next: Some("page2".into()),
+            ..Default::default()
+        };
+        messages.append(Messages {
+            items: vec![item("second"), item("third"), item("third")],
+            ..Default::default()
+        });
+        assert_eq!(
+            messages
+                .items
+                .iter()
+                .map(|m| m.id.as_str())
+                .collect::<Vec<_>>(),
+            ["first", "second", "third"]
+        );
+        assert!(messages.next.is_none());
+    }
+
+    #[test]
     fn download_preserves_existing_files_and_cleans_up_on_error() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("notes.txt");

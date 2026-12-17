@@ -16,7 +16,7 @@ use crate::mail::{recipients, Attachment, Compose, ComposeKind, Detail, Folder, 
 use crate::service::{save_file, Change, Messages, Reply, Request};
 
 const GRAPH: &str = "https://graph.microsoft.com/v1.0/me";
-const FIELDS: &str = "id,subject,from,replyTo,toRecipients,ccRecipients,bccRecipients,receivedDateTime,isRead,isDraft,flag,hasAttachments,bodyPreview,webLink";
+const FIELDS: &str = "id,changeKey,subject,from,replyTo,toRecipients,ccRecipients,bccRecipients,receivedDateTime,isRead,isDraft,flag,hasAttachments,bodyPreview,webLink";
 
 #[derive(Deserialize)]
 struct Page<T> {

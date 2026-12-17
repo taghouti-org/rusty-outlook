@@ -74,6 +74,14 @@ impl Demo {
                 subject: Some(subject.into()),
                 from: Some(from),
                 to_recipients: vec![me()],
+                cc_recipients: if index == 2 {
+                    vec![Recipient::new(
+                        Some("Jo Chen".into()),
+                        "jo@example.org".into(),
+                    )]
+                } else {
+                    Vec::new()
+                },
                 body_preview: Some(preview(text)),
                 received_date_time: Some(Utc::now() - Duration::minutes(minutes)),
                 has_attachments: !files.is_empty(),

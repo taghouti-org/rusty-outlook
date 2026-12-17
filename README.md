@@ -18,6 +18,8 @@ Choose a package from [Releases](https://github.com/Max-Gulda/rusty-outlook/rele
 
 The Windows executable is unsigned. The Mac app uses an ad hoc signature and has no Apple notarization. Your operating system or organization may block these downloads. You can also [build from source](#build-from-source).
 
+The Linux packages target x86-64 desktops with glibc 2.39 or newer, including Ubuntu 24.04 and Debian 13. For older distributions, use the source build. To verify a download, compare its SHA-256 hash with the matching entry in the release's `SHA256SUMS` file.
+
 On first launch, choose **Explore demo mailbox**. Read a message, reply, save a draft or add a calendar event. The demo runs offline, never sends mail and resets when you leave it. Files you explicitly save stay on disk.
 
 ## Connect a mailbox
@@ -42,11 +44,24 @@ The app renews the session while it is open. **Stay signed in** stores a refresh
 
 - Browse Inbox, Drafts, Sent, Archive, Junk and Deleted. Opening a message preserves its read status. Use the toolbar to change read status, flag, archive, move to Deleted or return a message to Inbox.
 - Type to filter loaded messages. Press **Enter** or use the search button to search the current folder on the server. Select **Load more** for another page. Unread and Flagged apply to loaded messages.
-- Compose plain-text messages with To, Cc and Bcc. Separate addresses with commas or semicolons. Save a new message as a draft, reopen it to edit or send it, reply to a sender, or forward the original message. A successful send means Microsoft accepted the request for delivery.
+- Compose plain-text messages with To, Cc and Bcc. Separate addresses with commas or semicolons. Save a new message as a draft, reopen it to edit or send it, reply or forward. **Reply all** puts the other visible recipients in Cc so you can review or remove them before sending. A successful send means Microsoft accepted the request for delivery.
 - Attach files totaling up to **2.5 MB** to a new message. Editing a draft retains its existing attachments and saves its body as plain text. Choose an attachment in the reading pane to save it under an unused filename.
 - Browse the primary calendar one week at a time in your computer's local time zone. Select an event title for details. Create, reschedule or remove individual timed personal events. The app preserves existing event notes when editing. For meetings, recurring series, all-day events or other advanced edits, use **Open in Outlook** when available.
 
 The client supports one active mailbox on Microsoft's global Graph service. Live mail requires a network connection. The reading pane requests plain text and does not load external images. This version has no offline mailbox cache, rich-text editor or background sending after exit.
+
+### Keyboard shortcuts
+
+Use Command on macOS and Ctrl on Windows and Linux.
+
+| Shortcut | Action |
+| --- | --- |
+| Ctrl/Command + N | Start a new message or calendar event |
+| Ctrl/Command + F | Focus the mail filter |
+| Ctrl/Command + R | Reply to the open message |
+| Ctrl/Command + S | Save a new message as a draft, update a draft or save an event |
+| F5 | Refresh the current folder or week |
+| Esc | Clear a search, return to the message list or ask to discard edits |
 
 ## Build from source
 

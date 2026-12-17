@@ -25,6 +25,7 @@ impl Outlook {
                                                 .color(BLUE),
                                         );
                                         ui.label(title("Rusty Outlook"));
+                                        ui.label(muted(concat!("v", env!("CARGO_PKG_VERSION"))));
                                     });
                                     ui.add_space(8.);
                                     if self.worker.is_some() {

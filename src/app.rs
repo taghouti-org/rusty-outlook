@@ -4,6 +4,9 @@ mod inbox;
 mod style;
 mod welcome;
 
+#[cfg(test)]
+mod tests;
+
 use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
 
@@ -59,6 +62,7 @@ pub struct Outlook {
     events: Vec<Appointment>,
     event_id: Option<String>,
     editor: Option<Editor>,
+    editor_visible: bool,
     confirm: Option<Confirmation>,
     closing: bool,
 }
@@ -107,6 +111,7 @@ impl Outlook {
             events: Vec::new(),
             event_id: None,
             editor: None,
+            editor_visible: false,
             confirm: None,
             closing: false,
         }
@@ -144,7 +149,14 @@ impl Outlook {
         if self.busy.is_some() {
             return;
         }
-        let Some(worker) = &self.worker else { return };
+        let Some(worker) = &self.worker else {
+            if matches!(request, Request::Disconnect) {
+                *self = Self::signed_out(self.settings.clone());
+            } else {
+                self.error = Some("The mailbox connection closed. Please sign in again.".into());
+            }
+            return;
+        };
         let activity = request.activity();
         self.error = None;
         match worker.send(request) {
@@ -174,6 +186,60 @@ impl Outlook {
         match EventForm::new(self.date) {
             Ok(form) => self.editor = Some(Editor::Event(form)),
             Err(error) => self.error = Some(error.to_string()),
+        }
+    }
+
+    fn new_item(&mut self) {
+        match self.screen {
+            Screen::Calendar if self.has_calendar() => self.new_event(),
+            Screen::Mail if self.can_write() => {
+                self.editor = Some(Editor::Letter(Compose::default()));
+            }
+            _ => (),
+        }
+    }
+
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        use egui::{Id, Key, Modifiers};
+        if self.busy.is_some() || self.confirm.is_some() || self.screen == Screen::Welcome {
+            return;
+        }
+        let pressed = |modifiers, key| ctx.input_mut(|input| input.consume_key(modifiers, key));
+        if self.editor.is_some() {
+            if pressed(Modifiers::NONE, Key::Escape) {
+                self.confirm = Some(Confirmation::Discard);
+            }
+            return;
+        }
+        if pressed(Modifiers::COMMAND, Key::N) {
+            self.new_item();
+        } else if pressed(Modifiers::NONE, Key::F5) {
+            self.refresh();
+        } else if self.screen == Screen::Mail {
+            if pressed(Modifiers::COMMAND, Key::F) {
+                if ctx.screen_rect().width() < inbox::SPLIT_WIDTH {
+                    self.detail = None;
+                }
+                ctx.memory_mut(|mem| mem.request_focus(Id::new("mail-filter")));
+            } else if pressed(Modifiers::NONE, Key::Escape) {
+                if !self.filter.is_empty() || !self.messages.search.is_empty() {
+                    self.filter.clear();
+                    if !self.messages.search.is_empty() {
+                        self.list(self.messages.folder, String::new());
+                    }
+                } else {
+                    self.detail = None;
+                }
+            } else if self.can_write()
+                && self.messages.folder != Folder::Sent
+                && pressed(Modifiers::COMMAND, Key::R)
+            {
+                if let Some(message) = self.messages.items.iter().find(|msg| {
+                    !msg.is_draft && self.detail.as_ref().is_some_and(|d| d.id == msg.id)
+                }) {
+                    self.editor = Some(Editor::Letter(Compose::reply(message)));
+                }
+            }
         }
     }
 
@@ -256,16 +322,25 @@ impl Outlook {
                         self.flagged = false;
                         self.filter.clear();
                     }
-                    if self
-                        .detail
-                        .as_ref()
-                        .is_some_and(|d| !page.items.iter().any(|m| m.id == d.id))
-                    {
-                        self.detail = None;
+                    let mut reload = None;
+                    if let Some(detail) = &self.detail {
+                        let before = self.messages.items.iter().find(|m| m.id == detail.id);
+                        let after = page.items.iter().find(|m| m.id == detail.id);
+                        if let Some(current) = after {
+                            if before.is_none_or(|old| old.change_key != current.change_key) {
+                                // A draft may have changed in another client since it was opened.
+                                reload = Some(current.id.clone());
+                                self.detail = None;
+                            }
+                        } else {
+                            self.detail = None;
+                        }
                     }
                     self.screen = Screen::Mail;
                     self.messages = page;
-                    if first_demo {
+                    if let Some(id) = reload {
+                        self.request(Request::Open(id));
+                    } else if first_demo {
                         if let Some(first) = self.messages.items.first() {
                             self.request(Request::Open(first.id.clone()));
                         }
@@ -418,7 +493,12 @@ impl Outlook {
 
 impl eframe::App for Outlook {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        let was_signed_in = self.screen != Screen::Welcome;
         self.poll();
+        if was_signed_in && self.screen == Screen::Welcome {
+            // Drop old text-edit state, including undo history, at the account boundary.
+            ctx.memory_mut(|memory| memory.data.clear());
+        }
         if self.editor.is_some() && !self.closing && ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             if self.busy.is_none() {
@@ -430,10 +510,13 @@ impl eframe::App for Outlook {
             self.welcome(ctx);
             return;
         }
+        self.shortcuts(ctx);
         self.sidebar(ctx);
         self.feedback(ctx);
-        if self.editor.is_some() {
-            self.edit(ctx);
+        let opening = !self.editor_visible;
+        self.editor_visible = self.editor.is_some();
+        if self.editor_visible {
+            self.edit(ctx, opening);
         } else if self.screen == Screen::Calendar {
             self.agenda(ctx);
         } else {
@@ -444,6 +527,7 @@ impl eframe::App for Outlook {
             check_demo_frame(ctx);
         }
         if !self.demo
+            && self.worker.is_some()
             && self.busy.is_none()
             && self.editor.is_none()
             && self.confirm.is_none()

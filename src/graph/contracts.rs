@@ -142,6 +142,7 @@ fn preserves_thread_semantics_and_encodes_files() {
         graph.write(&form, true).unwrap();
         form.files.clear();
         form.kind = ComposeKind::Reply("m".into());
+        form.cc = "copy@example.org".into();
         graph.write(&form, true).unwrap();
         form.kind = ComposeKind::Forward("m".into());
         graph.write(&form, true).unwrap();
@@ -164,6 +165,10 @@ fn preserves_thread_semantics_and_encodes_files() {
     );
     assert_eq!(calls[1].url.path(), "/v1.0/me/messages/m/reply");
     assert!(calls[1].body["message"].get("toRecipients").is_none());
+    assert_eq!(
+        calls[1].body["message"]["ccRecipients"][0]["emailAddress"]["address"],
+        "copy@example.org"
+    );
     assert_eq!(calls[1].body["comment"], "Hello");
     assert_eq!(calls[2].url.path(), "/v1.0/me/messages/m/forward");
     assert!(calls[2].body["message"].get("body").is_none());
@@ -210,6 +215,75 @@ fn archive_and_trash_are_reversible_moves() {
         assert_eq!(call.url.path(), "/v1.0/me/messages/abc/move");
         assert_eq!(call.body["destinationId"], folder);
     }
+}
+
+#[test]
+fn read_and_flag_changes_only_update_the_requested_properties() {
+    let calls = exercise(vec![(200, json!({})); 4], |graph| {
+        for change in [
+            Change::Read(true),
+            Change::Read(false),
+            Change::Flag(true),
+            Change::Flag(false),
+        ] {
+            graph.change("abc".into(), change).unwrap();
+        }
+    });
+    assert!(calls
+        .iter()
+        .all(|c| c.method == "PATCH" && c.url.path() == "/v1.0/me/messages/abc"));
+    assert_eq!(calls[0].body, json!({"isRead":true}));
+    assert_eq!(calls[1].body, json!({"isRead":false}));
+    assert_eq!(calls[2].body, json!({"flag":{"flagStatus":"flagged"}}));
+    assert_eq!(calls[3].body, json!({"flag":{"flagStatus":"notFlagged"}}));
+}
+
+#[test]
+fn calendar_list_hides_cancellations_and_only_edits_personal_events() {
+    let personal = json!({
+        "id":"work","subject":"Focus","isCancelled":false,"isOrganizer":true,
+        "isAllDay":false,"type":"singleInstance","attendees":[],
+        "location":{"displayName":"Desk"},"bodyPreview":"Only the start...",
+        "start":{"dateTime":"2026-12-17T13:00:00.0000000","timeZone":"UTC"},
+        "end":{"dateTime":"2026-12-17T14:00:00.0000000","timeZone":"UTC"}
+    });
+    let mut meeting = personal.clone();
+    meeting["id"] = json!("meeting");
+    meeting["attendees"] = json!([{"emailAddress":{"address":"a@example.org"},"type":"required"}]);
+    let mut cancelled = personal.clone();
+    cancelled["isCancelled"] = json!(true);
+    cancelled["id"] = json!("cancelled");
+    let date = NaiveDate::from_ymd_opt(2026, 12, 17).unwrap();
+    let calls = exercise(
+        vec![
+            (200, json!({"value":[meeting,cancelled,personal]})),
+            (200, json!({})),
+            (204, Value::Null),
+        ],
+        |graph| {
+            let Reply::Week(selected, events) = graph.week(date).unwrap() else {
+                panic!()
+            };
+            assert_eq!(selected, date);
+            assert_eq!(events.len(), 2);
+            assert!(!events.iter().find(|e| e.id == "meeting").unwrap().personal);
+            let item = events.iter().find(|e| e.id == "work").unwrap();
+            assert!(item.personal);
+            let mut edit = EventForm::edit(item);
+            edit.location = "Studio".into();
+            graph.save_event(edit).unwrap();
+            graph
+                .perform(Request::RemoveEvent(item.id.clone()))
+                .unwrap();
+        },
+    );
+    assert_eq!(calls[1].url.path(), "/v1.0/me/events/work");
+    assert_eq!(calls[1].method, "PATCH");
+    assert_eq!(calls[1].body["location"]["displayName"], "Studio");
+    assert!(calls[1].body.get("body").is_none());
+    assert!(calls[1].body.get("transactionId").is_none());
+    assert_eq!(calls[2].method, "DELETE");
+    assert_eq!(calls[2].url.path(), "/v1.0/me/events/work");
 }
 
 #[test]

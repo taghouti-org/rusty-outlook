@@ -54,6 +54,7 @@ impl Folder {
 #[serde(rename_all = "camelCase")]
 pub struct Message {
     pub id: String,
+    pub change_key: Option<String>,
     pub subject: Option<String>,
     pub from: Option<Recipient>,
     #[serde(default)]
@@ -129,6 +130,23 @@ pub fn addresses(recipients: &[Recipient]) -> String {
 }
 
 impl Message {
+    pub fn reply_copies(&self, account: &str) -> Vec<Recipient> {
+        let mut excluded = std::collections::HashSet::from([account.to_ascii_lowercase()]);
+        for person in self.reply_to.iter().chain(&self.from) {
+            excluded.insert(person.email().to_ascii_lowercase());
+        }
+        // Include only visible recipients. Bcc from a sent message or draft is private.
+        self.to_recipients
+            .iter()
+            .chain(&self.cc_recipients)
+            .filter(|person| {
+                let email = person.email();
+                !email.is_empty() && excluded.insert(email.to_ascii_lowercase())
+            })
+            .cloned()
+            .collect()
+    }
+
     pub fn title(&self) -> &str {
         self.subject
             .as_deref()
@@ -221,10 +239,22 @@ impl Attachment {
             .rsplit(['/', '\\'])
             .next()
             .unwrap_or_default()
-            .replace([':', '<', '>', '"', '|', '?', '*'], "_");
+            .replace(|c: char| c.is_control() || matches!(c, ':' | '<' | '>' | '"' | '|' | '?' | '*' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'), "_");
         let name = name.trim_matches(|c: char| c == '.' || c.is_whitespace() || c.is_control());
+        let stem = name
+            .split('.')
+            .next()
+            .unwrap_or_default()
+            .trim_end()
+            .to_ascii_uppercase();
+        let device = matches!(stem.as_str(), "CON" | "NUL" | "PRN" | "AUX")
+            || (stem.starts_with("COM") || stem.starts_with("LPT"))
+                && stem.len() == 4
+                && stem.as_bytes()[3].is_ascii_digit();
         if name.is_empty() {
             "attachment".to_owned()
+        } else if device {
+            format!("_{name}")
         } else {
             name.to_owned()
         }
@@ -299,8 +329,23 @@ impl Compose {
         Self {
             kind: ComposeKind::Reply(message.id.clone()),
             to,
-            subject: format!("Re: {}", message.title()),
+            subject: if message
+                .title()
+                .get(..3)
+                .is_some_and(|s| s.eq_ignore_ascii_case("re:"))
+            {
+                message.title().to_string()
+            } else {
+                format!("Re: {}", message.title())
+            },
             ..Self::default()
+        }
+    }
+
+    pub fn reply_all(message: &Message, account: &str) -> Self {
+        Self {
+            cc: addresses(&message.reply_copies(account)),
+            ..Self::reply(message)
         }
     }
 
@@ -323,7 +368,7 @@ impl Compose {
             retained_files: detail
                 .attachments
                 .iter()
-                .map(|file| file.name.clone())
+                .map(Attachment::filename)
                 .collect(),
             files: Vec::new(),
         }
@@ -418,6 +463,29 @@ mod tests {
         assert_eq!(Compose::reply(&message).to, "list@example.org");
     }
     #[test]
+    fn reply_all_excludes_the_mailbox_duplicates_and_hidden_addresses() {
+        let person = |addr: &str| Recipient::new(None, addr.into());
+        let message = Message {
+            subject: Some("RE: Check-in".into()),
+            from: Some(person("from@example.org")),
+            reply_to: vec![person("answers@example.org")],
+            to_recipients: vec![person("ME@example.org"), person("jo@example.org")],
+            cc_recipients: vec![
+                person("Jo@EXAMPLE.ORG"),
+                person("answers@example.org"),
+                person("other@example.org"),
+            ],
+            bcc_recipients: vec![person("hidden@example.org")],
+            ..Default::default()
+        };
+        let form = Compose::reply_all(&message, "me@example.org");
+        assert_eq!(form.to, "answers@example.org");
+        assert_eq!(form.cc, "jo@example.org, other@example.org");
+        assert!(form.bcc.is_empty());
+        assert_eq!(form.subject, "RE: Check-in");
+        assert!(form.validate(true).is_err());
+    }
+    #[test]
     fn sending_requires_valid_recipients_but_drafts_can_be_incomplete() {
         let mut mail = Compose {
             text: "Hello".into(),
@@ -432,9 +500,15 @@ mod tests {
     }
     #[test]
     fn download_suggests_only_a_filename() {
-        let item: Attachment =
+        let mut item: Attachment =
             serde_json::from_str(r#"{"id":"x","name":"../../folder\\photo.jpg","size":10}"#)
                 .unwrap();
         assert_eq!(item.filename(), "photo.jpg");
+        item.name = "C:\\exports\\NUL.txt".into();
+        assert_eq!(item.filename(), "_NUL.txt");
+        item.name = "example\u{202e}gnp\0.exe".into();
+        assert_eq!(item.filename(), "example_gnp_.exe");
+        item.name = "..".into();
+        assert_eq!(item.filename(), "attachment");
     }
 }

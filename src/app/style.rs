@@ -1,5 +1,5 @@
-use super::{icon, Editor, Outlook, Screen};
-use crate::mail::{Compose, Folder};
+use super::{icon, Outlook, Screen};
+use crate::mail::Folder;
 use crate::service::Request;
 use eframe::egui::*;
 
@@ -249,11 +249,7 @@ impl Outlook {
                             .on_hover_text(text)
                             .clicked()
                         {
-                            if is_event {
-                                self.new_event();
-                            } else {
-                                self.editor = Some(Editor::Letter(Compose::default()));
-                            }
+                            self.new_item();
                         }
                     } else {
                         ui.label(
