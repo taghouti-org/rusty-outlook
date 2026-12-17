@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128">
+  <title>Rusty Outlook</title>
+  <defs>
+    <linearGradient id="background" x1="0" x2="0.7" y1="0" y2="1">
+      <stop stop-color="#2787fa"/>
+      <stop offset="1" stop-color="#123e95"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="0" x2="0" y1="0" y2="1">
+      <stop stop-color="#eaf4ff"/>
+      <stop offset="1" stop-color="#b6d6ff"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="29" fill="url(#background)"/>
+  <rect x="20" y="38" width="88" height="62" rx="10" fill="#10387a" opacity=".38"/>
+  <rect x="20" y="35" width="88" height="62" rx="10" fill="url(#paper)"/>
+  <path d="M22 93 55 65Q64 58 73 65L106 93Q103 97 98 97H30Q25 97 22 93Z" fill="#eff7ff"/>
+  <path d="M20 45Q20 35 30 35H98Q108 35 108 45L108 51 71 79Q64 84 57 79L20 51Z" fill="#1853ad"/>
+  <path d="M20 45Q20 35 30 35H98Q108 35 108 45L71 72Q64 77 57 72Z" fill="#fff"/>
+  <circle cx="97" cy="33" r="15" fill="#ff8849" stroke="#1b5ebc" stroke-width="5"/>
+</svg>

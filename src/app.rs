@@ -1,0 +1,492 @@
+mod agenda;
+mod editor;
+mod inbox;
+mod style;
+mod welcome;
+
+use std::sync::mpsc::TryRecvError;
+use std::time::{Duration, Instant};
+
+use chrono::{Local, NaiveDate};
+use eframe::egui;
+use egui_phosphor::regular as icon;
+
+use crate::calendar::{Appointment, EventForm};
+use crate::mail::{Compose, Detail, Flag, Folder};
+use crate::service::{Activity, Change, Event, Messages, Reply, Request, Start, Worker};
+use crate::session::{Prompt, Settings};
+use crate::Launch;
+
+#[derive(Default, PartialEq, Eq)]
+enum Screen {
+    #[default]
+    Welcome,
+    Mail,
+    Calendar,
+}
+
+enum Editor {
+    Letter(Compose),
+    Event(EventForm),
+}
+
+enum Confirmation {
+    Discard,
+    Close,
+    DeleteEvent(String),
+}
+
+pub struct Outlook {
+    settings: Settings,
+    has_saved_login: bool,
+    worker: Option<Worker>,
+    demo: bool,
+    smoke_test: bool,
+    prompt: Option<Prompt>,
+    account: String,
+    busy: Option<Activity>,
+    error: Option<String>,
+    notice: Option<(String, Instant)>,
+    screen: Screen,
+    messages: Messages,
+    detail: Option<Detail>,
+    filter: String,
+    unread: bool,
+    flagged: bool,
+    paged: bool,
+    last_sync: Instant,
+    date: NaiveDate,
+    events: Vec<Appointment>,
+    event_id: Option<String>,
+    editor: Option<Editor>,
+    confirm: Option<Confirmation>,
+    closing: bool,
+}
+
+impl Outlook {
+    pub fn new(ctx: &egui::Context, launch: Launch) -> Self {
+        style::configure(ctx);
+        let demo = launch != Launch::Normal;
+        let settings = if demo {
+            Settings::default()
+        } else {
+            Settings::load()
+        };
+        let restore = settings.remember;
+        let mut app = Self::signed_out(settings);
+        app.smoke_test = launch == Launch::SmokeTest;
+        if demo {
+            app.connect(ctx, Start::Demo);
+        } else if restore {
+            app.connect(ctx, Start::Restore);
+        }
+        app
+    }
+
+    fn signed_out(settings: Settings) -> Self {
+        Self {
+            has_saved_login: settings.remember,
+            settings,
+            worker: None,
+            demo: false,
+            smoke_test: false,
+            prompt: None,
+            account: String::new(),
+            busy: None,
+            error: None,
+            notice: None,
+            screen: Screen::Welcome,
+            messages: Messages::default(),
+            detail: None,
+            filter: String::new(),
+            unread: false,
+            flagged: false,
+            paged: false,
+            last_sync: Instant::now(),
+            date: Local::now().date_naive(),
+            events: Vec::new(),
+            event_id: None,
+            editor: None,
+            confirm: None,
+            closing: false,
+        }
+    }
+
+    fn connect(&mut self, ctx: &egui::Context, start: Start) {
+        if matches!(start, Start::SignIn | Start::Restore) {
+            if let Err(error) = self.settings.normalize() {
+                self.error = Some(error.to_string());
+                return;
+            }
+        }
+        self.error = None;
+        self.demo = start == Start::Demo;
+        self.busy = Some(match start {
+            Start::Demo => Activity::Working("Opening demo…"),
+            Start::SignIn | Start::Restore => Activity::Working("Connecting to Microsoft…"),
+            Start::Forget => Activity::SigningOut,
+        });
+        self.worker = Some(Worker::start(ctx, self.settings.clone(), start));
+    }
+
+    fn can_write(&self) -> bool {
+        self.demo || self.settings.manage_mail
+    }
+    fn has_calendar(&self) -> bool {
+        self.demo || self.settings.calendar
+    }
+
+    fn tell(&mut self, text: impl Into<String>) {
+        self.notice = Some((text.into(), Instant::now()));
+    }
+
+    fn request(&mut self, request: Request) {
+        if self.busy.is_some() {
+            return;
+        }
+        let Some(worker) = &self.worker else { return };
+        let activity = request.activity();
+        self.error = None;
+        match worker.send(request) {
+            Ok(()) => self.busy = Some(activity),
+            Err(error) => self.error = Some(error.to_string()),
+        }
+    }
+
+    fn list(&mut self, folder: Folder, search: String) {
+        self.request(Request::List {
+            folder,
+            search,
+            next: None,
+        });
+    }
+
+    fn refresh(&mut self) {
+        self.last_sync = Instant::now();
+        match self.screen {
+            Screen::Calendar => self.request(Request::Week(self.date)),
+            Screen::Mail => self.list(self.messages.folder, self.messages.search.clone()),
+            Screen::Welcome => (),
+        }
+    }
+
+    fn new_event(&mut self) {
+        match EventForm::new(self.date) {
+            Ok(form) => self.editor = Some(Editor::Event(form)),
+            Err(error) => self.error = Some(error.to_string()),
+        }
+    }
+
+    fn poll(&mut self) {
+        while let Some(worker) = &self.worker {
+            let event = match worker.events.try_recv() {
+                Ok(event) => event,
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    self.busy = None;
+                    self.worker = None;
+                    self.error =
+                        Some("The mailbox connection closed. Please sign in again.".into());
+                    break;
+                }
+            };
+            match event {
+                Event::Prompt(prompt) => self.prompt = Some(prompt),
+                Event::Connected => {
+                    self.busy = None;
+                    self.prompt = None;
+                    self.request(Request::Profile);
+                }
+                Event::Warning(message) => self.tell(message),
+                Event::Finished(result) => {
+                    let busy = self.busy.take();
+                    match result {
+                        Ok(reply) => self.apply(reply),
+                        Err(error) => {
+                            if busy == Some(Activity::SigningOut) {
+                                // Even if the OS keyring is locked, clear the open mailbox.
+                                *self = Self::signed_out(self.settings.clone());
+                                self.has_saved_login = Settings::stored().remember;
+                            }
+                            if self.screen == Screen::Welcome {
+                                if busy == Some(Activity::Profile) {
+                                    self.tell(format!("Could not load the account name. {error}"));
+                                    self.apply(Reply::Profile("Microsoft account".into()));
+                                    continue;
+                                }
+                                self.prompt = None;
+                                self.worker = None;
+                            }
+                            let mut message = format!("{error:#}");
+                            if busy == Some(Activity::Sending) {
+                                message.push_str(
+                                    " Check Sent before retrying to avoid duplicate messages.",
+                                );
+                            }
+                            self.error = Some(message);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn apply(&mut self, reply: Reply) {
+        match reply {
+            Reply::Profile(name) => {
+                self.account = name;
+                self.screen = Screen::Mail;
+                self.list(Folder::Inbox, String::new());
+            }
+            Reply::Messages(page, append) => {
+                let first_demo = self.demo
+                    && self.messages.items.is_empty()
+                    && page.folder == Folder::Inbox
+                    && page.search.is_empty();
+                self.last_sync = Instant::now();
+                self.paged = append;
+                if append {
+                    self.messages.append(page);
+                } else {
+                    if self.screen != Screen::Mail
+                        || page.folder != self.messages.folder
+                        || self.messages.search != page.search
+                    {
+                        self.unread = false;
+                        self.flagged = false;
+                        self.filter.clear();
+                    }
+                    if self
+                        .detail
+                        .as_ref()
+                        .is_some_and(|d| !page.items.iter().any(|m| m.id == d.id))
+                    {
+                        self.detail = None;
+                    }
+                    self.screen = Screen::Mail;
+                    self.messages = page;
+                    if first_demo {
+                        if let Some(first) = self.messages.items.first() {
+                            self.request(Request::Open(first.id.clone()));
+                        }
+                    }
+                }
+            }
+            Reply::Opened(detail) => self.detail = Some(detail),
+            Reply::Changed(id, change) => {
+                if let Some(row) = self.messages.items.iter_mut().find(|row| row.id == id) {
+                    match change {
+                        Change::Read(read) => row.is_read = read,
+                        Change::Flag(on) => {
+                            row.flag = on.then(|| Flag {
+                                flag_status: "flagged".into(),
+                            })
+                        }
+                        Change::Move(to) => {
+                            self.messages.items.retain(|row| row.id != id);
+                            self.detail = None;
+                            self.tell(format!("Moved to {}.", to.label()));
+                        }
+                    }
+                }
+            }
+            Reply::Written(sent) => {
+                self.editor = None;
+                self.detail = None;
+                let label = match (sent, self.demo) {
+                    (true, true) => "Demo message saved in Sent.",
+                    (true, false) => "Microsoft accepted the message for delivery.",
+                    (false, _) => "Draft saved.",
+                };
+                self.tell(label);
+                self.refresh();
+            }
+            Reply::Downloaded(path) => self.tell(format!("Saved {}", path.display())),
+            Reply::Week(date, events) => {
+                self.last_sync = Instant::now();
+                if self.date != date
+                    || !events.iter().any(|e| self.event_id.as_ref() == Some(&e.id))
+                {
+                    self.event_id = None;
+                }
+                self.date = date;
+                self.screen = Screen::Calendar;
+                self.events = events;
+            }
+            Reply::SavedEvent(date) => {
+                self.editor = None;
+                self.tell("Event saved.");
+                self.request(Request::Week(date));
+            }
+            Reply::RemovedEvent => {
+                self.event_id = None;
+                self.tell("Event removed.");
+                self.refresh();
+            }
+            Reply::Disconnected => {
+                let mut settings = self.settings.clone();
+                let has_saved_login = if self.demo {
+                    self.has_saved_login
+                } else {
+                    Settings::stored().remember
+                };
+                if !self.demo {
+                    settings.remember = false;
+                }
+                *self = Self::signed_out(settings);
+                self.has_saved_login = has_saved_login;
+            }
+        }
+    }
+
+    fn feedback(&mut self, ctx: &egui::Context) {
+        if self
+            .notice
+            .as_ref()
+            .is_some_and(|(_, time)| time.elapsed() > Duration::from_secs(8))
+        {
+            self.notice = None;
+        }
+        if self.error.is_none() && self.busy.is_none() && self.notice.is_none() {
+            return;
+        }
+        let fill = if self.error.is_some() {
+            style::ERROR_BG
+        } else {
+            style::TINT
+        };
+        egui::TopBottomPanel::bottom("status")
+            .frame(egui::Frame::new().fill(fill).inner_margin(10))
+            .show(ctx, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if let Some(error) = &self.error {
+                        if ui.small_button(icon::X).clicked() {
+                            self.error = None;
+                        } else {
+                            ui.colored_label(style::ERROR, error);
+                        }
+                    } else if let Some(status) = self.busy {
+                        ui.spinner();
+                        ui.label(status.label());
+                    } else if let Some((notice, _)) = &self.notice {
+                        ui.label(notice);
+                        ctx.request_repaint_after(Duration::from_secs(1));
+                    }
+                });
+            });
+    }
+
+    fn confirmation(&mut self, ctx: &egui::Context) {
+        let Some(confirm) = &self.confirm else { return };
+        let (question, action) = match confirm {
+            Confirmation::Discard => ("Discard your changes?", "Discard"),
+            Confirmation::Close => ("Discard your changes and close Rusty Outlook?", "Close"),
+            Confirmation::DeleteEvent(_) => {
+                ("Remove this personal event from your calendar?", "Remove")
+            }
+        };
+        let mut accept = false;
+        let mut cancel = false;
+        let popup = egui::Modal::new(egui::Id::new("confirm")).show(ctx, |ui| {
+            ui.set_width(330.);
+            ui.heading(question);
+            ui.add_space(12.);
+            ui.horizontal(|ui| {
+                cancel = ui.button("Cancel").clicked();
+                accept = ui
+                    .button(egui::RichText::new(action).color(style::ERROR))
+                    .clicked();
+            });
+        });
+        if accept {
+            match self.confirm.take().unwrap() {
+                Confirmation::DeleteEvent(id) => self.request(Request::RemoveEvent(id)),
+                Confirmation::Close => {
+                    self.closing = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                Confirmation::Discard => {
+                    self.editor = None;
+                    self.error = None;
+                }
+            }
+        } else if cancel || popup.should_close() {
+            self.confirm = None;
+        }
+    }
+}
+
+impl eframe::App for Outlook {
+    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.poll();
+        if self.editor.is_some() && !self.closing && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            if self.busy.is_none() {
+                self.confirm = Some(Confirmation::Close);
+            }
+        }
+        if self.screen == Screen::Welcome {
+            self.feedback(ctx);
+            self.welcome(ctx);
+            return;
+        }
+        self.sidebar(ctx);
+        self.feedback(ctx);
+        if self.editor.is_some() {
+            self.edit(ctx);
+        } else if self.screen == Screen::Calendar {
+            self.agenda(ctx);
+        } else {
+            self.inbox(ctx);
+        }
+        self.confirmation(ctx);
+        if self.smoke_test && self.demo && self.detail.is_some() && self.busy.is_none() {
+            check_demo_frame(ctx);
+        }
+        if !self.demo
+            && self.busy.is_none()
+            && self.editor.is_none()
+            && self.confirm.is_none()
+            && self.error.is_none()
+            && (self.screen == Screen::Calendar || (!self.paged && self.messages.search.is_empty()))
+        {
+            let period = Duration::from_secs(180);
+            if self.last_sync.elapsed() >= period {
+                self.refresh();
+            } else {
+                ctx.request_repaint_after(period.saturating_sub(self.last_sync.elapsed()));
+            }
+        }
+    }
+}
+
+// Wait for the first message before validating the app's own demo framebuffer.
+fn check_demo_frame(ctx: &egui::Context) {
+    let captured = ctx.input(|input| {
+        input.events.iter().find_map(|event| {
+            if let egui::Event::Screenshot { image, .. } = event {
+                if image.pixels.windows(2).any(|pair| pair[0] != pair[1]) {
+                    return Some(image.clone());
+                }
+            }
+            None
+        })
+    });
+    if let Some(frame) = captured {
+        if let Some(path) = std::env::var_os("RUSTY_OUTLOOK_DEMO_SCREENSHOT") {
+            let pixels: Vec<_> = frame.pixels.iter().flat_map(|c| c.to_array()).collect();
+            image::save_buffer(
+                path,
+                &pixels,
+                frame.width() as u32,
+                frame.height() as u32,
+                image::ColorType::Rgba8,
+            )
+            .expect("Could not save the requested demo screenshot");
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    } else {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+        ctx.request_repaint_after(Duration::from_millis(100));
+    }
+}
