@@ -2,6 +2,7 @@ mod agenda;
 mod editor;
 mod inbox;
 mod style;
+pub(crate) mod web;
 mod welcome;
 
 #[cfg(test)]
@@ -41,6 +42,10 @@ enum Confirmation {
 
 pub struct Outlook {
     settings: Settings,
+    #[cfg(not(target_os = "linux"))]
+    web: Option<web::Page>,
+    native_setup: bool,
+    reopen_web: bool,
     has_saved_login: bool,
     worker: Option<Worker>,
     demo: bool,
@@ -68,17 +73,27 @@ pub struct Outlook {
 }
 
 impl Outlook {
+    pub fn startup_error(&mut self, message: Option<String>) {
+        self.error = message;
+    }
+
     pub fn new(ctx: &egui::Context, launch: Launch) -> Self {
         style::configure(ctx);
-        let demo = launch != Launch::Normal;
-        let settings = if demo {
+        let demo = matches!(launch, Launch::Demo | Launch::SmokeTest);
+        let settings = if demo || launch == Launch::WebSmokeTest {
             Settings::default()
         } else {
             Settings::load()
         };
-        let restore = settings.remember;
+        let restore = settings.remember && launch != Launch::Accounts;
         let mut app = Self::signed_out(settings);
         app.smoke_test = launch == Launch::SmokeTest;
+        #[cfg(not(target_os = "linux"))]
+        if let Some(account) = web::Account::for_launch(launch) {
+            app.web = Some(web::Page::new(account, launch == Launch::WebSmokeTest));
+            return app;
+        }
+        app.native_setup = launch == Launch::Native || restore;
         if demo {
             app.connect(ctx, Start::Demo);
         } else if restore {
@@ -91,6 +106,10 @@ impl Outlook {
         Self {
             has_saved_login: settings.remember,
             settings,
+            #[cfg(not(target_os = "linux"))]
+            web: None,
+            native_setup: false,
+            reopen_web: true,
             worker: None,
             demo: false,
             smoke_test: false,
@@ -492,7 +511,12 @@ impl Outlook {
 }
 
 impl eframe::App for Outlook {
-    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        #[cfg(not(target_os = "linux"))]
+        if self.web.is_some() {
+            self.show_web(ctx, _frame);
+            return;
+        }
         let was_signed_in = self.screen != Screen::Welcome;
         self.poll();
         if was_signed_in && self.screen == Screen::Welcome {

@@ -1,4 +1,4 @@
-use super::{icon, style::*, Activity, Outlook, Start};
+use super::{icon, style::*, web::Account, Activity, Outlook, Start};
 use eframe::egui::*;
 
 impl Outlook {
@@ -30,8 +30,10 @@ impl Outlook {
                                     ui.add_space(8.);
                                     if self.worker.is_some() {
                                         self.wait_for_login(ui);
-                                    } else {
+                                    } else if self.native_setup {
                                         self.login_fields(ui);
+                                    } else {
+                                        self.choose_account(ui);
                                     }
                                 });
                             });
@@ -39,6 +41,58 @@ impl Outlook {
                     ui.add_space(16.);
                 });
             });
+    }
+
+    fn choose_account(&mut self, ui: &mut Ui) {
+        ui.label(
+            "Sign in directly with Microsoft to open Outlook mail and calendar in this window.",
+        );
+        ui.add_space(12.);
+        let width = ui.available_width();
+        if ui
+            .add_sized(
+                [width, 44.],
+                primary(format!("{}   Work or school account", icon::BRIEFCASE)),
+            )
+            .clicked()
+        {
+            self.open_web(Account::Work, ui.ctx());
+        }
+        if ui
+            .add_sized(
+                [width, 44.],
+                Button::new(format!("{}   Personal Microsoft account", icon::USER)),
+            )
+            .clicked()
+        {
+            self.open_web(Account::Personal, ui.ctx());
+        }
+        ui.checkbox(&mut self.reopen_web, "Open this account type next time");
+        ui.add_space(4.);
+        ui.label(muted(
+            "If your organization requires a browser, open Outlook there instead.",
+        ));
+        ui.horizontal(|ui| {
+            ui.hyperlink_to("Work or school", Account::Work.url());
+            ui.label(muted("·"));
+            ui.hyperlink_to("Personal Outlook.com", Account::Personal.url());
+        });
+        ui.add_space(6.);
+        ui.separator();
+        ui.add_space(4.);
+        if ui
+            .add_sized([width, 36.], Button::new("Explore demo mailbox"))
+            .clicked()
+        {
+            self.connect(ui.ctx(), Start::Demo);
+        }
+        ui.label(muted(
+            "Try the native Rust interface offline with sample mail and events.",
+        ));
+        if ui.link("Advanced · Connect with Microsoft Graph").clicked() {
+            self.native_setup = true;
+            self.error = None;
+        }
     }
 
     fn wait_for_login(&mut self, ui: &mut Ui) {
@@ -75,6 +129,14 @@ impl Outlook {
     }
 
     fn login_fields(&mut self, ui: &mut Ui) {
+        if ui
+            .link(format!("{}  Back to Microsoft sign-in", icon::ARROW_LEFT))
+            .clicked()
+        {
+            self.native_setup = false;
+            self.error = None;
+            return;
+        }
         ui.label(label("Microsoft application (client) ID"));
         input(ui, &mut self.settings.client_id, "Enter your Entra app ID");
         ui.hyperlink_to(
@@ -116,19 +178,5 @@ impl Outlook {
         if self.has_saved_login && ui.button("Forget saved sign-in").clicked() {
             self.connect(ui.ctx(), Start::Forget);
         }
-        ui.add_space(5.);
-        ui.separator();
-        if ui
-            .add_sized(
-                [ui.available_width(), 36.],
-                Button::new("Explore demo mailbox"),
-            )
-            .clicked()
-        {
-            self.connect(ui.ctx(), Start::Demo);
-        }
-        ui.label(muted(
-            "Demo messages and events stay on this device until you leave the demo.",
-        ));
     }
 }

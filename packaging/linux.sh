@@ -21,10 +21,11 @@ Section: mail
 Priority: optional
 Maintainer: Max-Gulda <100098993+Max-Gulda@users.noreply.github.com>
 Homepage: https://github.com/Max-Gulda/rusty-outlook
-Depends: libc6 (>= $glibc), libdbus-1-3, libgcc-s1, libegl1, libgl1, libwayland-client0, libx11-6, libxi6, libxrandr2, libxcursor1, libxkbcommon0, libxkbcommon-x11-0
-Recommends: xdg-utils, xdg-desktop-portal | zenity
+Depends: libc6 (>= $glibc), libdbus-1-3, libgcc-s1, libegl1, libgl1, libwayland-client0, libx11-6, libxi6, libxrandr2, libxcursor1, libxkbcommon0, libxkbcommon-x11-0, libwebkit2gtk-4.1-0, libgtk-3-0t64 | libgtk-3-0
+Recommends: xdg-utils, xdg-desktop-portal | zenity, adwaita-icon-theme
 Description: Unofficial Outlook mail and calendar client
- Native desktop client for Microsoft Graph with an offline demo mailbox.
+ Open Outlook on the web in a desktop window, or use the optional
+ Microsoft Graph client and offline demo mailbox.
 CONTROL
 dpkg-deb --build --root-owner-group "$root" "target/dist/rusty-outlook_${version}_${arch}.deb"
 tar -czf "target/dist/rusty-outlook-linux-$(uname -m).tar.gz" -C target/release rusty-outlook

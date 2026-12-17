@@ -2,6 +2,11 @@ name: Build desktop apps
 
 on:
   workflow_dispatch:
+    inputs:
+      check_sign_in:
+        description: Check Microsoft's public sign-in pages without entering credentials
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -20,7 +25,7 @@ jobs:
           - name: Linux x64
             runner: ubuntu-24.04
           - name: Mac Apple silicon
-            runner: macos-15
+            runner: macos-26
           - name: Mac Intel
             runner: macos-15-intel
           - name: Windows x64
@@ -34,7 +39,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config libdbus-1-dev libx11-dev libxi-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libgl1-mesa-dev libgl1-mesa-dri xvfb xauth desktop-file-utils jq
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libdbus-1-dev libx11-dev libxi-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libgl1-mesa-dev libgl1-mesa-dri libgtk-3-dev libwebkit2gtk-4.1-dev adwaita-icon-theme xvfb xauth desktop-file-utils jq
 
       - name: Use stable Rust
         run: rustup default stable
@@ -59,6 +64,7 @@ jobs:
           dpkg-deb -x target/dist/*.deb target/check
           cmp target/check/rusty-outlook target/check/usr/bin/rusty-outlook
           xvfb-run -a target/check/rusty-outlook --smoke-test
+          xvfb-run -a target/check/rusty-outlook --web-smoke-test
 
       - name: Package and launch Mac app
         if: runner.os == 'macOS'
@@ -68,6 +74,7 @@ jobs:
           ditto -x -k target/dist/*.zip target/check
           codesign --verify --strict "target/check/Rusty Outlook.app"
           "target/check/Rusty Outlook.app/Contents/MacOS/rusty-outlook" --smoke-test
+          "target/check/Rusty Outlook.app/Contents/MacOS/rusty-outlook" --web-smoke-test
 
       - name: Package and launch Windows app
         if: runner.os == 'Windows'
@@ -79,7 +86,36 @@ jobs:
           Compress-Archive -LiteralPath target/release/rusty-outlook.exe -DestinationPath $archive
           Expand-Archive -LiteralPath $archive -DestinationPath target/check
           & ./target/check/rusty-outlook.exe --smoke-test | Out-Host
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & ./target/check/rusty-outlook.exe --web-smoke-test | Out-Host
           exit $LASTEXITCODE
+
+      - name: Check both Microsoft sign-in pages
+        if: inputs.check_sign_in && runner.os != 'Windows'
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == 'Linux' ]]; then
+            app=(xvfb-run -a target/check/rusty-outlook)
+          else
+            app=("target/check/Rusty Outlook.app/Contents/MacOS/rusty-outlook")
+          fi
+          for site in work personal; do
+            echo "Checking $site sign-in"
+            RUSTY_OUTLOOK_SMOKE_SITE=$site "${app[@]}" --web-smoke-test
+          done
+
+      - name: Check both Microsoft sign-in pages on Windows
+        if: inputs.check_sign_in && runner.os == 'Windows'
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          foreach ($site in @('work', 'personal')) {
+            Write-Output "Checking $site sign-in"
+            $env:RUSTY_OUTLOOK_SMOKE_SITE = $site
+            & ./target/check/rusty-outlook.exe --web-smoke-test | Out-Host
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -1,8 +1,10 @@
 # Rusty Outlook
 
-An unofficial Rust desktop client for Outlook mail and calendar on **macOS, Linux and Windows**. It uses native windows and the Microsoft Graph API. You can try every screen with a local demo mailbox.
+A desktop app for Outlook mail and calendar on **macOS, Linux and Windows**, written in Rust. This is an independent project with no affiliation to Microsoft.
 
-![Rusty Outlook showing a sample inbox, message and attachment](docs/inbox.png)
+**Sign in with your existing Microsoft account.** Choose **Work or school account** or **Personal Microsoft account**. Microsoft opens the sign-in page inside the app. You don't need an Azure subscription, an Entra app registration or a client ID to use this mode.
+
+![Rusty Outlook account choices](docs/accounts.png)
 
 ## Get the app
 
@@ -16,20 +18,36 @@ Choose a package from [Releases](https://github.com/Max-Gulda/rusty-outlook/rele
 | Ubuntu or Debian x64 | `rusty-outlook_0.2.0_amd64.deb` | Open with the package installer or run `sudo apt install ./rusty-outlook_0.2.0_amd64.deb`. |
 | Linux x64 | `rusty-outlook-linux-x86_64.tar.gz` | Extract the archive and run `./rusty-outlook` in a graphical session. |
 
-The Windows executable is unsigned. The Mac app uses an ad hoc signature and has no Apple notarization. Your operating system or organization may block these downloads. You can also [build from source](#build-from-source).
+The Windows executable is unsigned and requires the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/). The Mac app uses an ad hoc signature and has no Apple notarization. Your operating system or organization may block these downloads. You can also [build from source](#build-from-source).
 
-The Linux packages target x86-64 desktops with glibc 2.39 or newer, including Ubuntu 24.04 and Debian 13. For older distributions, use the source build. To verify a download, compare its SHA-256 hash with the matching entry in the release's `SHA256SUMS` file.
+The Linux packages target x86-64 desktops with glibc 2.39 or newer, including Ubuntu 24.04 and Debian 13. The `.deb` installs GTK 3 and WebKitGTK 4.1 as dependencies. The archive requires those libraries to be installed separately (on Ubuntu 24.04, `sudo apt install libgtk-3-0t64 libwebkit2gtk-4.1-0`). For older distributions with compatible libraries, use the source build. To verify a download, compare its SHA-256 hash with the matching entry in the release's `SHA256SUMS` file.
 
-On first launch, choose **Explore demo mailbox**. Read a message, reply, save a draft or add a calendar event. The demo runs offline, never sends mail and resets when you leave it. Files you explicitly save stay on disk.
+## Sign in and use Outlook
+
+1. Open Rusty Outlook. Choose your account type and complete [Microsoft's sign-in](https://support.microsoft.com/en-us/outlook/how-to-sign-in-to-outlook-on-the-web), including any verification your organization requires.
+2. Use Outlook on the web inside the desktop window. The desktop toolbar provides shortcuts for Mail, Calendar, Back, Forward and Reload. The toolbar also shows the current site's host name.
+3. To sign out, use your profile menu in Outlook. **Accounts** returns to the start screen and clears the startup preference. It leaves the Microsoft session in the web view intact.
+
+**Open this account type next time** saves only your choice of work or personal in `startup.json`. The built-in browser manages its own website data, including any cookies, cache and sign-in state. The native mail client does not import cookies or tokens from the web view. Signing in to the desktop window and signing in to your usual browser are separate.
+
+If your organization requires a managed browser or your web engine is unsupported, select **Browser** or use the browser links on the start screen. This opens Outlook in your default browser. Work accounts remain subject to your organization's access policies.
+
+Launch with `--accounts` to show the start screen, `--work` or `--personal` to open a particular account type, or `--native` to use Microsoft Graph.
+
+## Try the native interface
+
+Choose **Explore demo mailbox** to try the Rust mail reader and calendar with sample data. The demo runs offline, never sends mail and resets when you leave it. Files you explicitly save stay on disk.
+
+![The native Rust interface with a sample inbox, message and attachment](docs/inbox.png)
 
 ## Connect a mailbox
 
-**You need a Microsoft Entra application (client) ID** for a live mailbox. Use a desktop app registration approved by your organization or register your own. The public builds do not supply a shared registration. A client secret is unnecessary. Enter your password only on Microsoft's sign-in page.
+**Only the optional native interface needs a Microsoft Entra application (client) ID.** In **Advanced · Connect with Microsoft Graph**, you can enter this public identifier to let Microsoft recognize the app requesting access. Use an existing desktop registration approved for your account or follow the steps below. You never need to enter a client secret. Enter your password only on Microsoft's sign-in page.
 
 1. In the [Microsoft Entra admin center](https://entra.microsoft.com/), go to **App registrations → New registration**. Select account types that include your mailbox. For both personal and work mailboxes, include personal Microsoft accounts and accounts in any organizational directory. Copy the **Application (client) ID** from Overview. [Microsoft registration guide](https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-register-app)
 2. Under **Authentication → Add a platform → Mobile and desktop applications**, add `http://localhost` as a redirect URI. Rusty Outlook uses a temporary local port and [authorization code flow with PKCE](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow). [Desktop app configuration](https://learn.microsoft.com/en-us/entra/identity-platform/scenario-desktop-app-configuration)
 3. Under **API permissions**, choose **Microsoft Graph → Delegated permissions** and configure the permissions for the features you want. Your organization may require administrator consent. [Graph permissions reference](https://learn.microsoft.com/en-us/graph/permissions-reference)
-4. Open Rusty Outlook, paste the application ID and choose access. For a single organization, enter the tenant ID or domain under **Sign-in options**. Leave it empty for the default `common` authority.
+4. In Rusty Outlook, open **Advanced · Connect with Microsoft Graph**, paste the application ID and choose access. For a single organization, enter the tenant ID or domain under **Sign-in options**. Leave it empty for the default `common` authority.
 5. Choose **Sign in with Microsoft**, finish in your browser and return to the app. If browser redirection is unavailable, you can enable **Allow public client flows** in Entra and choose [device code sign-in](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-device-code) in the app if your organization permits it.
 
 | Access | Delegated scopes |
@@ -38,9 +56,9 @@ On first launch, choose **Explore demo mailbox**. Read a message, reply, save a 
 | Send and organize mail | `User.Read`, `Mail.ReadWrite`, `Mail.Send`, `offline_access` |
 | View and manage calendar events | Adds `Calendars.ReadWrite` to the chosen mail access |
 
-The app renews the session while it is open. **Stay signed in** stores a refresh token in Windows Credential Manager, macOS Keychain or Linux Secret Service. If the keyring is unavailable, the app warns you and keeps the new session in memory. The app stores public configuration separately in `settings.json` in the user's configuration directory. Mail, event data and access tokens are kept in memory. **Sign out** removes the saved sign-in. If automatic sign-in fails, use **Forget saved sign-in**. Browser cookies and previously granted Microsoft consent are managed separately.
+The Graph client renews the session while it is open. **Stay signed in** stores a refresh token in Windows Credential Manager, macOS Keychain or Linux Secret Service. If the keyring is unavailable, the app warns you and keeps the new session in memory. The app stores public configuration separately in `settings.json` in the user's configuration directory. Mail, event data and access tokens are kept in memory. **Sign out** removes the saved sign-in. If automatic sign-in fails, use **Forget saved sign-in**. Browser cookies and previously granted Microsoft consent are managed separately.
 
-## Working with mail and calendar
+## Native mail and calendar features
 
 - Browse Inbox, Drafts, Sent, Archive, Junk and Deleted. Opening a message preserves its read status. Use the toolbar to change read status, flag, archive, move to Deleted or return a message to Inbox.
 - Type to filter loaded messages. Press **Enter** or use the search button to search the current folder on the server. Select **Load more** for another page. Unread and Flagged apply to loaded messages.
@@ -68,7 +86,7 @@ Use Command on macOS and Ctrl on Windows and Linux.
 Install stable Rust with Cargo. Windows builds need the MSVC Rust toolchain, Visual Studio C++ Build Tools and a Windows SDK. On macOS, install Xcode Command Line Tools. On Debian or Ubuntu, install the desktop build dependencies.
 
 ```sh
-sudo apt install build-essential pkg-config libdbus-1-dev libx11-dev libxi-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libgl1-mesa-dev
+sudo apt install build-essential pkg-config libdbus-1-dev libx11-dev libxi-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libgl1-mesa-dev libgtk-3-dev libwebkit2gtk-4.1-dev
 ```
 
 Linux supports X11 and Wayland. A desktop portal with a file chooser or Zenity provides attachment dialogs. An unlocked Secret Service keyring is optional.
@@ -79,12 +97,17 @@ cargo run --locked -- --demo
 cargo build --release --locked
 ```
 
-Run the resulting `target/release/rusty-outlook` (`.exe` on Windows) without arguments for sign-in. Set `RUSTY_OUTLOOK_CLIENT_ID` before launch to prefill a public client ID. Distributors can set `RUSTY_OUTLOOK_DEFAULT_CLIENT_ID` at build time or as a GitHub Actions repository variable. Only use a public application ID you are authorized to distribute.
+Run the resulting `target/release/rusty-outlook` (`.exe` on Windows) without arguments for sign-in. For the optional Graph connection, set `RUSTY_OUTLOOK_CLIENT_ID` before launch to prefill a public client ID. Distributors can set `RUSTY_OUTLOOK_DEFAULT_CLIENT_ID` at build time or as a GitHub Actions repository variable. Only use a public application ID you are authorized to distribute.
 
-The tests use local HTTP servers for the identity and Graph request flows with synthetic credentials and messages. The `--smoke-test` switch renders a demo message, verifies the framebuffer and exits. On a headless Linux machine, run `xvfb-run -a target/release/rusty-outlook --smoke-test`. These checks do not authenticate a live Microsoft account.
+The tests use local HTTP servers and synthetic Graph data. Run these additional checks in a graphical session, or prefix each command with `xvfb-run -a` on headless Linux.
+
+- `--smoke-test` opens a demo message, verifies the rendered frame and exits.
+- `--web-smoke-test` opens an isolated web view and checks a local page. Set `RUSTY_OUTLOOK_SMOKE_SITE` to `work` or `personal` to check the corresponding Microsoft sign-in page instead. These online checks stop at sign-in without submitting credentials or accessing a mailbox.
 
 Run `bash packaging/linux.sh` after a release build on Debian or Ubuntu with `desktop-file-utils` and `jq` installed. On macOS, use `bash packaging/macos.sh` with `jq` installed. The [workflow](.github/workflows/desktop.yml) shows how each archive is created, extracted and launched.
 
 ## Design
 
-[Rusty Teams](https://github.com/danieldaeschle/rusty-teams) inspired the native desktop architecture and demo mode. Rusty Outlook separates the egui interface in `src/app/`, authentication in `src/session.rs`, and [Microsoft Graph](https://learn.microsoft.com/en-us/graph/api/user-list-messages?view=graph-rest-1.0) requests in `src/graph.rs`. A worker handles network requests away from the UI thread. The live client and local demo use the same commands and results.
+[Rusty Teams](https://github.com/danieldaeschle/rusty-teams) inspired the sign-in experience. The default mode in `src/app/web/` uses WebView2 on Windows, WKWebView on macOS and WebKitGTK on Linux. It displays the Microsoft web interface directly, without injecting scripts into Outlook.
+
+The optional native client uses egui in `src/app/`, authentication in `src/session.rs`, and [Microsoft Graph](https://learn.microsoft.com/en-us/graph/api/user-list-messages?view=graph-rest-1.0) requests in `src/graph.rs`. A worker handles network requests away from the UI thread. The Graph client and local demo use the same commands and results.
