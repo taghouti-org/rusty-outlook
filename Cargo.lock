@@ -3835,6 +3835,7 @@ dependencies = [
  "tempfile",
  "tiny_http",
  "webbrowser",
+ "webkit2gtk",
  "wgpu",
  "winresource",
  "wry",

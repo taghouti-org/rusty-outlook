@@ -26,6 +26,7 @@ wry = { version = "0.58.2", default-features = false, features = ["os-webview"] 
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
+webkit2gtk = "3"
 
 [target.'cfg(windows)'.dependencies]
 eframe = { version = "0.31", default-features = false, features = ["default_fonts", "wgpu"] }

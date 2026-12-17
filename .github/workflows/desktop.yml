@@ -51,6 +51,10 @@ jobs:
       - name: Test
         run: cargo test --release --locked
 
+      - name: Test WebKit pop-up windows
+        if: runner.os == 'Linux'
+        run: xvfb-run -a cargo test --release --locked link_opens_a_related_window -- --ignored
+
       - name: Build
         run: cargo build --release --locked
 

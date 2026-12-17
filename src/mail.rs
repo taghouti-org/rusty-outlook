@@ -234,30 +234,33 @@ impl Attachment {
     }
 
     pub fn filename(&self) -> String {
-        let name = self
-            .name
-            .rsplit(['/', '\\'])
-            .next()
-            .unwrap_or_default()
-            .replace(|c: char| c.is_control() || matches!(c, ':' | '<' | '>' | '"' | '|' | '?' | '*' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'), "_");
-        let name = name.trim_matches(|c: char| c == '.' || c.is_whitespace() || c.is_control());
-        let stem = name
-            .split('.')
-            .next()
-            .unwrap_or_default()
-            .trim_end()
-            .to_ascii_uppercase();
-        let device = matches!(stem.as_str(), "CON" | "NUL" | "PRN" | "AUX")
-            || (stem.starts_with("COM") || stem.starts_with("LPT"))
-                && stem.len() == 4
-                && stem.as_bytes()[3].is_ascii_digit();
-        if name.is_empty() {
-            "attachment".to_owned()
-        } else if device {
-            format!("_{name}")
-        } else {
-            name.to_owned()
-        }
+        download_name(&self.name)
+    }
+}
+
+pub fn download_name(value: &str) -> String {
+    let name = value
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+        .replace(|c: char| c.is_control() || matches!(c, ':' | '<' | '>' | '"' | '|' | '?' | '*' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'), "_");
+    let name = name.trim_matches(|c: char| c == '.' || c.is_whitespace() || c.is_control());
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "NUL" | "PRN" | "AUX")
+        || (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.len() == 4
+            && stem.as_bytes()[3].is_ascii_digit();
+    if name.is_empty() {
+        "attachment".to_owned()
+    } else if device {
+        format!("_{name}")
+    } else {
+        name.to_owned()
     }
 }
 

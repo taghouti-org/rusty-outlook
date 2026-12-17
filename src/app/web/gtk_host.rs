@@ -7,6 +7,7 @@ use gtk::{glib, Button, HeaderBar, IconSize};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
+use webkit2gtk::{NavigationPolicyDecisionExt, PolicyDecisionExt, URIRequestExt, WebViewExt};
 use wry::{WebView, WebViewBuilderExtUnix};
 
 // Both UI loops run on the main thread. The account picker leaves its loop
@@ -17,6 +18,53 @@ thread_local! {
 
 pub(super) fn request(account: Account) {
     NEXT.set(Some(account));
+}
+
+// Wry's default popup assumes a GtkApplicationWindow. This host uses a
+// GtkWindow, so create a related WebKit view and keep it tied to its opener.
+pub(super) fn popup(opener: &webkit2gtk::WebView) -> Option<webkit2gtk::WebView> {
+    let parent = opener.toplevel()?.downcast::<gtk::Window>().ok()?;
+    let window = gtk::Window::new(gtk::WindowType::Toplevel);
+    window.set_title("Rusty Outlook");
+    window.set_default_size(900, 660);
+    window.set_transient_for(Some(&parent));
+    window.set_destroy_with_parent(true);
+    let child = webkit2gtk::WebView::with_related_view(opener);
+    let title = window.downgrade();
+    child.connect_uri_notify(move |view| {
+        if let Some(window) = title.upgrade() {
+            let host = view.uri().as_deref().and_then(super::https_host);
+            window.set_title(host.as_deref().unwrap_or("Rusty Outlook"));
+        }
+    });
+    child.connect_decide_policy(|_, policy, _| {
+        let url = policy
+            .downcast_ref::<webkit2gtk::NavigationPolicyDecision>()
+            .and_then(|nav| nav.navigation_action())
+            .and_then(|action| action.request())
+            .and_then(|request| request.uri());
+        if url.is_some_and(|url| !super::allow_navigation(&url)) {
+            policy.ignore();
+            return true;
+        }
+        false
+    });
+    child.connect_create(|view, action| {
+        let url = action.request()?.uri()?;
+        if !super::allow_navigation(&url) {
+            return None;
+        }
+        Some(popup(view)?.upcast())
+    });
+    let close = window.downgrade();
+    child.connect_close(move |_| {
+        if let Some(window) = close.upgrade() {
+            window.close();
+        }
+    });
+    window.add(&child);
+    window.show_all();
+    Some(child)
 }
 
 pub(crate) fn run(mut launch: Launch) -> Result<()> {
@@ -164,4 +212,59 @@ fn window(account: Account, smoke: bool) -> Result<bool> {
         "Outlook web view did not finish its local self-test."
     );
     Ok(go_home.get())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use webkit2gtk::SettingsExt;
+    use wry::{WebViewBuilder, WebViewExtUnix};
+
+    #[test]
+    #[ignore = "requires a graphical desktop or xvfb-run"]
+    fn link_opens_a_related_window() {
+        gtk::init().unwrap();
+        let parent = gtk::Window::new(gtk::WindowType::Toplevel);
+        let container = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        parent.add(&container);
+        let profile = tempfile::tempdir().unwrap();
+        let mut context = wry::WebContext::new(Some(profile.path().into()));
+        let completed = Rc::new(Cell::new(false));
+        let result = completed.clone();
+        let view = WebViewBuilder::new_with_web_context(&mut context)
+            .with_incognito(true)
+            .with_new_window_req_handler(super::super::new_window)
+            .with_document_title_changed_handler(move |title| {
+                if title == "opened" || title == "blocked" {
+                    result.set(title == "opened");
+                    gtk::main_quit();
+                }
+            })
+            .with_html(
+                r#"<!doctype html><script>
+                window.onload = () => {
+                    const popup = window.open("about:blank");
+                    document.title = popup && !popup.closed ? "opened" : "blocked";
+                };
+            </script>"#,
+            )
+            .build_gtk(&container)
+            .unwrap();
+        // Only this local test page may open a popup without a user gesture.
+        WebViewExt::settings(&view.webview())
+            .unwrap()
+            .set_javascript_can_open_windows_automatically(true);
+        glib::timeout_add_local_once(Duration::from_secs(15), gtk::main_quit);
+        parent.show_all();
+        gtk::main();
+        assert!(completed.get());
+        let children: Vec<_> = gtk::Window::list_toplevels()
+            .into_iter()
+            .filter_map(|widget| widget.downcast::<gtk::Window>().ok())
+            .filter(|window| window.transient_for().as_ref() == Some(&parent))
+            .collect();
+        assert_eq!(children.len(), 1);
+        assert!(children[0].is_visible());
+        parent.close();
+    }
 }

@@ -15,6 +15,7 @@ use directories::ProjectDirs;
 use eframe::egui;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use wry::{WebContext, WebViewBuilder};
 
@@ -60,11 +61,14 @@ impl Account {
 
     fn remember(account: Option<Self>) -> Result<()> {
         let dirs = Self::dirs()?;
-        let path = dirs.config_dir().join("startup.json");
-        std::fs::create_dir_all(dirs.config_dir())?;
-        let file = tempfile::NamedTempFile::new_in(dirs.config_dir())?;
+        Self::save_choice(dirs.config_dir(), account)
+    }
+
+    fn save_choice(folder: &Path, account: Option<Self>) -> Result<()> {
+        std::fs::create_dir_all(folder)?;
+        let file = tempfile::NamedTempFile::new_in(folder)?;
         serde_json::to_writer(&file, &account)?;
-        file.persist(path)?;
+        file.persist(folder.join("startup.json"))?;
         Ok(())
     }
 
@@ -86,6 +90,46 @@ fn allow_navigation(raw: &str) -> bool {
         || https_host(raw.strip_prefix("blob:").unwrap_or(raw)).is_some()
 }
 
+// Never silently save a web attachment at a path chosen by the website.
+fn download_destination(suggestion: &str) -> Option<PathBuf> {
+    let mut chooser = rfd::FileDialog::new()
+        .set_title("Save Outlook download")
+        .set_file_name(crate::mail::download_name(suggestion));
+    if let Some(dirs) = directories::UserDirs::new() {
+        if let Some(folder) = dirs.download_dir().filter(|dir| dir.is_dir()) {
+            chooser = chooser.set_directory(folder);
+        }
+    }
+    let destination = chooser.save_file()?;
+    if !destination.is_absolute() || destination.symlink_metadata().is_ok() {
+        rfd::MessageDialog::new()
+            .set_title("Download canceled")
+            .set_description("To keep your existing files, choose an unused filename.")
+            .set_level(rfd::MessageLevel::Warning)
+            .show();
+        return None;
+    }
+    Some(destination)
+}
+
+fn select_download(path: &mut PathBuf) -> bool {
+    let suggestion = path.to_string_lossy().into_owned();
+    // Keep the modal Windows dialog out of WebView2's event loop.
+    #[cfg(windows)]
+    let selected = std::thread::Builder::new()
+        .spawn(move || download_destination(&suggestion))
+        .ok()
+        .and_then(|t| t.join().ok())
+        .flatten();
+    #[cfg(not(windows))]
+    let selected = download_destination(&suggestion);
+    if let Some(chosen) = selected {
+        *path = chosen;
+        return true;
+    }
+    false
+}
+
 enum Navigation {
     Loading(Option<String>, bool),
     Verified,
@@ -94,6 +138,28 @@ enum Navigation {
 struct Profile {
     context: WebContext,
     temporary: Option<tempfile::TempDir>,
+}
+
+fn prepare_profile(path: &Path) -> Result<()> {
+    let mut folder = std::fs::DirBuilder::new();
+    folder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        folder.mode(0o700);
+    }
+    folder.create(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        anyhow::ensure!(
+            path.symlink_metadata()?.is_dir(),
+            "The Outlook profile must be a directory."
+        );
+        // Existing profiles may have been created with a more permissive umask.
+        std::fs::File::open(path)?.set_permissions(std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
 }
 
 impl Profile {
@@ -107,7 +173,7 @@ impl Profile {
             Some(dir) => dir.path().to_path_buf(),
             None => Account::dirs()?.data_local_dir().join("WebProfile"),
         };
-        std::fs::create_dir_all(&directory)?;
+        prepare_profile(&directory)?;
 
         Ok(Self {
             context: WebContext::new(Some(directory)),
@@ -138,6 +204,7 @@ impl Profile {
             .with_focused(true)
             .with_incognito(checking)
             .with_devtools(false)
+            .with_download_started_handler(move |_, path| !checking && select_download(path))
             .with_hotkeys_zoom(true)
             .with_on_page_load_handler(move |event, url| {
                 let loading = matches!(event, wry::PageLoadEvent::Started);
@@ -163,16 +230,22 @@ impl Profile {
         } else {
             builder
                 .with_navigation_handler(|url| allow_navigation(&url))
-                .with_new_window_req_handler(|url, _| {
-                    if allow_navigation(&url) {
-                        wry::NewWindowResponse::Allow
-                    } else {
-                        wry::NewWindowResponse::Deny
-                    }
-                })
+                .with_new_window_req_handler(new_window)
                 .with_url(online.unwrap_or(account).url())
         }
     }
+}
+
+fn new_window(url: String, _features: wry::NewWindowFeatures) -> wry::NewWindowResponse {
+    if !allow_navigation(&url) {
+        return wry::NewWindowResponse::Deny;
+    }
+    #[cfg(target_os = "linux")]
+    return gtk_host::popup(&_features.opener.webview)
+        .map(|webview| wry::NewWindowResponse::Create { webview })
+        .unwrap_or(wry::NewWindowResponse::Deny);
+    #[cfg(not(target_os = "linux"))]
+    return wry::NewWindowResponse::Allow;
 }
 
 impl Outlook {
@@ -197,6 +270,45 @@ impl Outlook {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn start_screen_stores_only_the_account_type_and_can_clear_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("startup.json");
+        for (choice, expected) in [
+            (Some(Account::Work), r#""Work""#),
+            (Some(Account::Personal), r#""Personal""#),
+            (None, "null"),
+        ] {
+            Account::save_choice(dir.path(), choice).unwrap();
+            let contents = std::fs::read_to_string(&file).unwrap();
+            assert_eq!(contents, expected);
+            assert!(serde_json::from_str::<Option<Account>>(&contents).unwrap() == choice);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_web_profile_is_private_to_the_user() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("profile");
+        prepare_profile(&folder).unwrap();
+        assert_eq!(
+            folder.metadata().unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+        prepare_profile(&folder).unwrap();
+        assert_eq!(
+            folder.metadata().unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        let redirected = dir.path().join("symlink");
+        symlink(&folder, &redirected).unwrap();
+        assert!(prepare_profile(&redirected).is_err());
+    }
+
     #[test]
     fn only_fixed_outlook_origins_are_start_pages() {
         assert_eq!(

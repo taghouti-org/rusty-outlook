@@ -25,7 +25,7 @@ The Linux packages target x86-64 desktops with glibc 2.39 or newer, including Ub
 ## Sign in and use Outlook
 
 1. Open Rusty Outlook. Choose your account type and complete [Microsoft's sign-in](https://support.microsoft.com/en-us/outlook/how-to-sign-in-to-outlook-on-the-web), including any verification your organization requires.
-2. Use Outlook on the web inside the desktop window. The desktop toolbar provides shortcuts for Mail, Calendar, Back, Forward and Reload. The toolbar also shows the current site's host name.
+2. Use Outlook on the web inside the desktop window. The desktop toolbar shows the current site's host name and provides shortcuts for Mail, Calendar, Back, Forward and Reload. When downloading an attachment, choose an unused filename in the save dialog.
 3. To sign out, use your profile menu in Outlook. **Accounts** returns to the start screen and clears the startup preference. It leaves the Microsoft session in the web view intact.
 
 **Open this account type next time** saves only your choice of work or personal in `startup.json`. The built-in browser manages its own website data, including any cookies, cache and sign-in state. The native mail client does not import cookies or tokens from the web view. Signing in to the desktop window and signing in to your usual browser are separate.
@@ -89,7 +89,7 @@ Install stable Rust with Cargo. Windows builds need the MSVC Rust toolchain, Vis
 sudo apt install build-essential pkg-config libdbus-1-dev libx11-dev libxi-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libgl1-mesa-dev libgtk-3-dev libwebkit2gtk-4.1-dev
 ```
 
-Linux supports X11 and Wayland. A desktop portal with a file chooser or Zenity provides attachment dialogs. An unlocked Secret Service keyring is optional.
+Linux supports X11 and Wayland. A desktop portal with a file chooser or Zenity provides attachment dialogs. An unlocked Secret Service keyring is optional for the Graph client.
 
 ```sh
 cargo test --locked
@@ -103,6 +103,7 @@ The tests use local HTTP servers and synthetic Graph data. Run these additional 
 
 - `--smoke-test` opens a demo message, verifies the rendered frame and exits.
 - `--web-smoke-test` opens an isolated web view and checks a local page. Set `RUSTY_OUTLOOK_SMOKE_SITE` to `work` or `personal` to check the corresponding Microsoft sign-in page instead. These online checks stop at sign-in without submitting credentials or accessing a mailbox.
+- On Linux, run `xvfb-run -a cargo test --locked link_opens_a_related_window -- --ignored` to test WebKit pop-up windows with a local page. This graphical test runs separately from the other unit tests.
 
 Run `bash packaging/linux.sh` after a release build on Debian or Ubuntu with `desktop-file-utils` and `jq` installed. On macOS, use `bash packaging/macos.sh` with `jq` installed. The [workflow](.github/workflows/desktop.yml) shows how each archive is created, extracted and launched.
 
