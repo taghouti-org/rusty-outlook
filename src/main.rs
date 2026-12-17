@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod mail;
 mod session;
 
@@ -214,14 +216,42 @@ impl eframe::App for Outlook {
     }
 }
 
+// Check the app's own demo framebuffer, including on runners without a physical display.
+fn check_demo_frame(ctx: &egui::Context) {
+    let rendered = ctx.input(|input| {
+        input.events.iter().any(|event| match event {
+            egui::Event::Screenshot { image, .. } => {
+                image.pixels.windows(2).any(|pair| pair[0] != pair[1])
+            }
+            _ => false,
+        })
+    });
+    if rendered {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    } else {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+        ctx.request_repaint_after(Duration::from_millis(100));
+    }
+}
+
 fn main() -> anyhow::Result<()> {
-    let demo = std::env::args().skip(1).any(|arg| arg == "--demo");
+    let smoke_test = std::env::args_os().skip(1).any(|arg| arg == "--smoke-test");
+    let demo = smoke_test || std::env::args_os().skip(1).any(|arg| arg == "--demo");
     let http = Client::builder().timeout(Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::none()).build()?;
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([1000., 660.]),
         ..Default::default()
     };
-    eframe::run_native("Rusty Outlook", options, Box::new(move |_| Ok(Box::new(Outlook::new(http, demo)))))
-        .map_err(|error| anyhow::anyhow!("{error}"))
+    eframe::run_native(
+        "Rusty Outlook",
+        options,
+        Box::new(move |cc| {
+            if smoke_test {
+                cc.egui_ctx.on_end_pass("demo smoke test", Arc::new(check_demo_frame));
+            }
+            Ok(Box::new(Outlook::new(http, demo)))
+        }),
+    )
+    .map_err(|error| anyhow::anyhow!("{error}"))
 }

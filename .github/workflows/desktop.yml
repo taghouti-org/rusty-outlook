@@ -1,0 +1,80 @@
+name: Build desktop apps
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x64
+            runner: ubuntu-24.04
+          - name: Mac Apple silicon
+            runner: macos-15
+          - name: Mac Intel
+            runner: macos-15-intel
+          - name: Windows x64
+            runner: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Linux desktop libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libx11-dev libxi-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libgl1-mesa-dev libgl1-mesa-dri xvfb xauth
+
+      - name: Use stable Rust
+        run: rustup default stable
+
+      - name: Test
+        run: cargo test --release --locked
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Package and launch Linux app
+        if: runner.os == 'Linux'
+        timeout-minutes: 3
+        run: |
+          mkdir -p target/dist target/check
+          tar -czf target/dist/rusty-outlook-linux-x86_64.tar.gz -C target/release rusty-outlook
+          tar -xzf target/dist/rusty-outlook-linux-x86_64.tar.gz -C target/check
+          xvfb-run -a target/check/rusty-outlook --smoke-test
+
+      - name: Package and launch Mac app
+        if: runner.os == 'macOS'
+        timeout-minutes: 3
+        run: |
+          bash packaging/macos.sh
+          ditto -x -k target/dist/*.zip target/check
+          codesign --verify --strict "target/check/Rusty Outlook.app"
+          "target/check/Rusty Outlook.app/Contents/MacOS/rusty-outlook" --smoke-test
+
+      - name: Package and launch Windows app
+        if: runner.os == 'Windows'
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path target/dist | Out-Null
+          $archive = "target/dist/rusty-outlook-windows-x86_64.zip"
+          Compress-Archive -LiteralPath target/release/rusty-outlook.exe -DestinationPath $archive
+          Expand-Archive -LiteralPath $archive -DestinationPath target/check
+          & ./target/check/rusty-outlook.exe --smoke-test | Out-Host
+          exit $LASTEXITCODE
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: target/dist/*
+          archive: false
+          if-no-files-found: error

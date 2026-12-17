@@ -1,15 +1,18 @@
 # Rusty Outlook
 
-An unofficial native Rust desktop inbox reader for Linux. Browse recent Outlook messages, filter loaded mail by subject or sender, open the plain-text reading pane, refresh, and page back through older mail. Opening a message preserves its read status on the server.
+An unofficial native Rust desktop inbox reader for macOS, Linux and Windows. Browse recent Outlook messages, filter loaded mail by subject or sender, open the plain-text reading pane, refresh, and page back through older mail. Opening a message preserves its read status on the server.
 
 ## Run the demo
 
-Install stable Rust with Cargo. On Debian or Ubuntu with a desktop session, install the native build and windowing prerequisites, then run the sample inbox:
+Install stable Rust with Cargo. Use Xcode Command Line Tools on macOS, or the MSVC Rust toolchain with Visual Studio C++ Build Tools on Windows. On Debian or Ubuntu, install these desktop dependencies first.
 
 ```sh
 sudo apt install build-essential pkg-config libx11-dev libxi-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libgl1-mesa-dev
-cargo run -- --demo
 ```
+
+Run `cargo run --locked -- --demo` from the project directory on any of the three platforms.
+
+The [desktop build workflow](https://github.com/Max-Gulda/rusty-outlook/actions/workflows/desktop.yml) builds, tests and launches the packaged demo for Intel and Apple silicon Macs, x64 Windows and x64 Linux. Select **Run workflow** to create downloadable packages. Mac builds use an ad hoc signature and Windows builds are unsigned.
 
 Select a sender or subject to read a message. The demo uses three local fixtures and works offline once built. Run `cargo test` for the filter and paging checks.
 
