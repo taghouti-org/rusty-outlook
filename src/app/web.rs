@@ -6,7 +6,7 @@ pub(super) use child::Page;
 #[cfg(target_os = "linux")]
 mod gtk_host;
 #[cfg(target_os = "linux")]
-pub(crate) use gtk_host::run;
+pub(crate) use gtk_host::{finish_closing, run};
 
 use super::Outlook;
 use crate::Launch;

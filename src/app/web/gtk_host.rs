@@ -6,7 +6,7 @@ use gtk::prelude::*;
 use gtk::{glib, Button, HeaderBar, IconSize};
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use webkit2gtk::{NavigationPolicyDecisionExt, PolicyDecisionExt, URIRequestExt, WebViewExt};
 use wry::{WebView, WebViewBuilderExtUnix};
 
@@ -14,10 +14,28 @@ use wry::{WebView, WebViewBuilderExtUnix};
 // before handing control to GTK, and returns here when Accounts is selected.
 thread_local! {
     static NEXT: Cell<Option<Account>> = const { Cell::new(None) };
+    static CLOSED_AT: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 pub(super) fn request(account: Account) {
     NEXT.set(Some(account));
+}
+
+// WebKit schedules deferred process cleanup after its last window closes.
+// Service that work briefly from the picker instead of keeping a hidden GTK
+// window around or delaying the transition back to the native interface.
+pub(crate) fn finish_closing(ctx: &eframe::egui::Context) {
+    let Some(closed) = CLOSED_AT.get() else {
+        return;
+    };
+    let context = glib::MainContext::default();
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_millis(4) && context.iteration(false) {}
+    if closed.elapsed() < Duration::from_secs(3) {
+        ctx.request_repaint_after(Duration::from_millis(250));
+    } else {
+        CLOSED_AT.set(None);
+    }
 }
 
 // Wry's default popup assumes a GtkApplicationWindow. This host uses a
@@ -74,7 +92,7 @@ pub(crate) fn run(mut launch: Launch) -> Result<()> {
         if let Some(selected) = account {
             match window(selected, launch == Launch::WebSmokeTest) {
                 Ok(false) => return Ok(()),
-                Ok(true) => (),
+                Ok(true) => CLOSED_AT.set(Some(Instant::now())),
                 Err(error) if launch == Launch::WebSmokeTest => return Err(error),
                 Err(error) => warning = Some(format!("Could not open Outlook. {error}")),
             }

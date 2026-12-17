@@ -512,6 +512,8 @@ impl Outlook {
 
 impl eframe::App for Outlook {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        #[cfg(target_os = "linux")]
+        web::finish_closing(ctx);
         #[cfg(not(target_os = "linux"))]
         if self.web.is_some() {
             self.show_web(ctx, _frame);
