@@ -2,7 +2,7 @@
 
 A desktop app for Outlook mail and calendar on **macOS, Linux and Windows**, written in Rust. This is an independent project with no affiliation to Microsoft.
 
-**Sign in with your existing Microsoft account.** Choose **Work or school account** or **Personal Microsoft account**. Microsoft opens the sign-in page inside the app. You don't need an Azure subscription, an Entra app registration or a client ID to use this mode.
+**Sign in with your existing Microsoft account.** Choose **Work or school account** or **Personal Microsoft account**. Microsoft handles sign-in in the Outlook window. You don't need an Azure subscription, an Entra app registration or a client ID to use this mode.
 
 ![Rusty Outlook account choices](docs/accounts.png)
 
@@ -25,14 +25,16 @@ The Linux packages target x86-64 desktops with glibc 2.39 or newer, including Ub
 ## Sign in and use Outlook
 
 1. Open Rusty Outlook. Choose your account type and complete [Microsoft's sign-in](https://support.microsoft.com/en-us/outlook/how-to-sign-in-to-outlook-on-the-web), including any verification your organization requires.
-2. Use Outlook on the web inside the desktop window. The desktop toolbar shows the current site's host name and provides shortcuts for Mail, Calendar, Back, Forward and Reload. When downloading an attachment, choose an unused filename in the save dialog.
-3. To sign out, use your profile menu in Outlook. **Accounts** returns to the start screen and clears the startup preference. It leaves the Microsoft session in the web view intact.
+2. Leave **Open this account type next time** selected to reopen your mailbox directly. Microsoft may ask you to verify your identity again when your session expires.
+3. To sign out, use your profile menu in Outlook. Closing the window or choosing another account type keeps the browser session.
 
-**Open this account type next time** saves only your choice of work or personal in `startup.json`. The built-in browser manages its own website data, including any cookies, cache and sign-in state. The native mail client does not import cookies or tokens from the web view. Signing in to the desktop window and signing in to your usual browser are separate.
+On Linux, Rusty Outlook opens a dedicated window using Chrome, Chromium or Edge, in that order. Sign-in and the mailbox share one window. Each account type has its own persistent browser profile, separate from Rusty Teams and your everyday browser. Right-click the launcher to choose **Open calendar** or **Choose an account**. Mail and Calendar use the same session for each account type.
 
-If your organization requires a managed browser or your web engine is unsupported, select **Browser** or use the browser links on the start screen. This opens Outlook in your default browser. Work accounts remain subject to your organization's access policies.
+The built-in window is available on Linux through **Open in the built-in window** and opens automatically if none of those browsers is installed. It has a separate sign-in session. Its toolbar shows the site host and offers Mail, Calendar, Back, Forward, Reload and Accounts. **Accounts** clears the startup preference. If your organization requires a managed browser, use the browser links on the start screen.
 
-Launch with `--accounts` to show the start screen, `--work` or `--personal` to open a particular account type, or `--native` to use Microsoft Graph.
+The startup preference in `startup.json` contains only the account type. The browser manages cookies, cache and sign-in state. The native mail client does not import browser cookies or tokens.
+
+Launch with `--accounts` to show the start screen, `--work` or `--personal` to open a particular account type, or `--native` to use Microsoft Graph. On Linux, `--calendar` and `--embedded` use the saved account type and default to work if none is saved.
 
 ## Try the native interface
 
@@ -104,11 +106,12 @@ The tests use local HTTP servers and synthetic Graph data. Run these additional 
 - `--smoke-test` opens a demo message, verifies the rendered frame and exits.
 - `--web-smoke-test` opens an isolated web view and checks a local page. Set `RUSTY_OUTLOOK_SMOKE_SITE` to `work` or `personal` to check the corresponding Microsoft sign-in page instead. These online checks stop at sign-in without submitting credentials or accessing a mailbox.
 - On Linux, run `xvfb-run -a cargo test --locked link_opens_a_related_window -- --ignored` to test WebKit pop-up windows with a local page. This graphical test runs separately from the other unit tests.
+- On Wayland, start with `--accounts` and choose **Work or school account**. The picker should close and leave a single responsive Outlook window. Close it and repeat with **Personal Microsoft account**. Stop at sign-in. The Linux `work` smoke test also checks Outlook's browser compatibility redirect in the built-in view.
 
 Run `bash packaging/linux.sh` after a release build on Debian or Ubuntu with `desktop-file-utils` and `jq` installed. On macOS, use `bash packaging/macos.sh` with `jq` installed. The [workflow](.github/workflows/desktop.yml) shows how each archive is created, extracted and launched.
 
 ## Design
 
-[Rusty Teams](https://github.com/danieldaeschle/rusty-teams) inspired the sign-in experience. The default mode in `src/app/web/` uses WebView2 on Windows, WKWebView on macOS and WebKitGTK on Linux. It displays the Microsoft web interface directly, without injecting scripts into Outlook.
+[Rusty Teams](https://github.com/danieldaeschle/rusty-teams) inspired the dedicated browser profile on Linux. Rusty Outlook keeps the mailbox in that window. It does not open a debugging port or inject scripts into Outlook. The built-in mode uses WebView2 on Windows, WKWebView on macOS and WebKitGTK on Linux. WebKitGTK sends a Chrome-compatible user agent to avoid Outlook's unsupported basic interface, so Microsoft may label it as Chrome on Linux.
 
 The optional native client uses egui in `src/app/`, authentication in `src/session.rs`, and [Microsoft Graph](https://learn.microsoft.com/en-us/graph/api/user-list-messages?view=graph-rest-1.0) requests in `src/graph.rs`. A worker handles network requests away from the UI thread. The Graph client and local demo use the same commands and results.

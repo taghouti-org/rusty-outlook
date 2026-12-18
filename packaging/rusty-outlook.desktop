@@ -8,3 +8,16 @@ Terminal=false
 Categories=Office;Email;Calendar;
 Keywords=Mail;Microsoft;Calendar;
 StartupWMClass=rusty-outlook
+Actions=Calendar;Accounts;Embedded;
+
+[Desktop Action Calendar]
+Name=Open calendar
+Exec=rusty-outlook --calendar
+
+[Desktop Action Accounts]
+Name=Choose an account
+Exec=rusty-outlook --accounts
+
+[Desktop Action Embedded]
+Name=Open in the built-in window
+Exec=rusty-outlook --embedded

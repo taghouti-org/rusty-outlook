@@ -44,10 +44,8 @@ impl Outlook {
     }
 
     fn choose_account(&mut self, ui: &mut Ui) {
-        ui.label(
-            "Sign in directly with Microsoft to open Outlook mail and calendar in this window.",
-        );
-        ui.add_space(12.);
+        ui.label("Choose an account to sign in with Microsoft.");
+        ui.add_space(8.);
         let width = ui.available_width();
         if ui
             .add_sized(
@@ -67,15 +65,14 @@ impl Outlook {
         {
             self.open_web(Account::Personal, ui.ctx());
         }
-        ui.checkbox(&mut self.reopen_web, "Open this account type next time");
-        ui.add_space(4.);
-        ui.label(muted(
-            "If your organization requires a browser, open Outlook there instead.",
-        ));
-        ui.horizontal(|ui| {
+        ui.checkbox(&mut self.reopen_web, "Open this account type next time")
+            .on_hover_text("You can change this later from Accounts.");
+        ui.add_space(6.);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(muted("Open in browser"));
             ui.hyperlink_to("Work or school", Account::Work.url());
             ui.label(muted("·"));
-            ui.hyperlink_to("Personal Outlook.com", Account::Personal.url());
+            ui.hyperlink_to("Personal", Account::Personal.url());
         });
         ui.add_space(6.);
         ui.separator();
@@ -86,9 +83,7 @@ impl Outlook {
         {
             self.connect(ui.ctx(), Start::Demo);
         }
-        ui.label(muted(
-            "Try the native Rust interface offline with sample mail and events.",
-        ));
+        ui.label(muted("Try mail and calendar offline with sample data."));
         if ui.link("Advanced · Connect with Microsoft Graph").clicked() {
             self.native_setup = true;
             self.error = None;

@@ -16,6 +16,10 @@ enum Launch {
     Accounts,
     Work,
     Personal,
+    #[cfg(target_os = "linux")]
+    Calendar,
+    #[cfg(target_os = "linux")]
+    Embedded,
     Native,
     Demo,
     SmokeTest,
@@ -33,6 +37,10 @@ fn main() -> anyhow::Result<()> {
         Some("--demo") => Launch::Demo,
         Some("--work") => Launch::Work,
         Some("--personal") => Launch::Personal,
+        #[cfg(target_os = "linux")]
+        Some("--calendar") => Launch::Calendar,
+        #[cfg(target_os = "linux")]
+        Some("--embedded") => Launch::Embedded,
         Some("--native") => Launch::Native,
         Some("--accounts") => Launch::Accounts,
         _ => Launch::Normal,

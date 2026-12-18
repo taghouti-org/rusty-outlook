@@ -5,13 +5,19 @@ use anyhow::{ensure, Context, Result};
 use gtk::prelude::*;
 use gtk::{glib, Button, HeaderBar, IconSize};
 use std::cell::Cell;
+use std::process::Command;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use webkit2gtk::{NavigationPolicyDecisionExt, PolicyDecisionExt, URIRequestExt, WebViewExt};
-use wry::{WebView, WebViewBuilderExtUnix};
+use wry::{WebView, WebViewBuilderExtUnix, WebViewExtUnix};
 
-// Both UI loops run on the main thread. The account picker leaves its loop
-// before handing control to GTK, and returns here when Accounts is selected.
+// Outlook rejects WebKitGTK's default Linux Safari identifier with OwaBasicUnsupportedException.
+const USER_AGENT: &str = concat!(
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) ",
+    "Chrome/157.0.0.0 Safari/537.36 RustyOutlook/",
+    env!("CARGO_PKG_VERSION")
+);
+
 thread_local! {
     static NEXT: Cell<Option<Account>> = const { Cell::new(None) };
     static CLOSED_AT: Cell<Option<Instant>> = const { Cell::new(None) };
@@ -48,6 +54,9 @@ pub(super) fn popup(opener: &webkit2gtk::WebView) -> Option<webkit2gtk::WebView>
     window.set_transient_for(Some(&parent));
     window.set_destroy_with_parent(true);
     let child = webkit2gtk::WebView::with_related_view(opener);
+    if let Some(settings) = WebViewExt::settings(opener) {
+        child.set_settings(&settings);
+    }
     let title = window.downgrade();
     child.connect_uri_notify(move |view| {
         if let Some(window) = title.upgrade() {
@@ -86,24 +95,32 @@ pub(super) fn popup(opener: &webkit2gtk::WebView) -> Option<webkit2gtk::WebView>
 }
 
 pub(crate) fn run(mut launch: Launch) -> Result<()> {
-    let mut account = Account::for_launch(launch);
+    let mut warning = None;
+    if let Some(selected) = Account::for_launch(launch) {
+        match window(selected, launch) {
+            Ok(false) => return Ok(()),
+            Ok(true) => CLOSED_AT.set(Some(Instant::now())),
+            Err(error) if launch == Launch::WebSmokeTest => return Err(error),
+            Err(error) => warning = Some(format!("Could not open Outlook. {error}")),
+        }
+        let _ = Account::remember(None);
+        launch = Launch::Accounts;
+    }
     loop {
-        let mut warning = None;
-        if let Some(selected) = account {
-            match window(selected, launch == Launch::WebSmokeTest) {
-                Ok(false) => return Ok(()),
-                Ok(true) => CLOSED_AT.set(Some(Instant::now())),
-                Err(error) if launch == Launch::WebSmokeTest => return Err(error),
-                Err(error) => warning = Some(format!("Could not open Outlook. {error}")),
-            }
-            let _ = Account::remember(None);
-            launch = Launch::Accounts;
-        }
         crate::run_native(launch, warning)?;
-        account = NEXT.take();
-        if account.is_none() {
+        let arg = match NEXT.take() {
+            Some(Account::Work) => "--work",
+            Some(Account::Personal) => "--personal",
+            None => return Ok(()),
+        };
+        // winit keeps the picker's Wayland surface alive until its process exits.
+        let Err(error) = std::env::current_exe().and_then(|exe| Command::new(exe).arg(arg).spawn())
+        else {
             return Ok(());
-        }
+        };
+        let _ = Account::remember(None);
+        launch = Launch::Accounts;
+        warning = Some(format!("Could not start the sign-in window. {error}"));
     }
 }
 
@@ -113,7 +130,7 @@ fn control(
     label: &str,
     view: &Rc<WebView>,
     action: impl Fn(&WebView) + 'static,
-) {
+) -> Button {
     let button = if !name.is_empty()
         && gtk::IconTheme::default().is_some_and(|theme| theme.has_icon(name))
     {
@@ -129,9 +146,14 @@ fn control(
         }
     });
     bar.pack_start(&button);
+    button
 }
 
-fn window(account: Account, smoke: bool) -> Result<bool> {
+fn window(account: Account, launch: Launch) -> Result<bool> {
+    let smoke = launch == Launch::WebSmokeTest;
+    if !smoke && launch != Launch::Embedded {
+        super::browser::open(account, launch == Launch::Calendar)?;
+    }
     if !gtk::is_initialized() {
         glib::set_prgname(Some("rusty-outlook"));
         gtk::init().context("Could not start GTK.")?;
@@ -171,12 +193,28 @@ fn window(account: Account, smoke: bool) -> Result<bool> {
             gtk::main_quit();
         }
     });
-    let view = Rc::new(builder.build_gtk(&container)?);
-    control(&bar, "go-previous-symbolic", "Back", &view, |v| {
+    let builder = if launch == Launch::Calendar {
+        builder.with_url(account.calendar())
+    } else {
+        builder
+    };
+    let view = Rc::new(builder.with_user_agent(USER_AGENT).build_gtk(&container)?);
+    let spinner = gtk::Spinner::new();
+    let web = view.webview();
+    web.bind_property("is-loading", &spinner, "active")
+        .sync_create()
+        .build();
+    let previous = control(&bar, "go-previous-symbolic", "Back", &view, |v| {
         let _ = v.go_back();
     });
-    control(&bar, "go-next-symbolic", "Forward", &view, |v| {
+    let next = control(&bar, "go-next-symbolic", "Forward", &view, |v| {
         let _ = v.go_forward();
+    });
+    previous.set_sensitive(false);
+    next.set_sensitive(false);
+    web.connect_load_changed(move |web, _| {
+        previous.set_sensitive(web.can_go_back());
+        next.set_sensitive(web.can_go_forward());
     });
     control(&bar, "view-refresh-symbolic", "Reload", &view, |v| {
         let _ = v.reload();
@@ -187,6 +225,7 @@ fn window(account: Account, smoke: bool) -> Result<bool> {
     control(&bar, "", "Calendar", &view, move |v| {
         let _ = v.load_url(account.calendar());
     });
+    bar.pack_start(&spinner);
 
     let accounts = Button::with_label("Accounts");
     accounts.set_tooltip_text(Some(
@@ -202,7 +241,7 @@ fn window(account: Account, smoke: bool) -> Result<bool> {
         }
     });
     bar.pack_end(&accounts);
-    let browser = Button::with_label("Browser");
+    let browser = Button::with_label("Open in browser");
     browser.set_tooltip_text(Some(
         "Open Outlook in your default browser with its own sign-in session.",
     ));
@@ -236,7 +275,7 @@ fn window(account: Account, smoke: bool) -> Result<bool> {
 mod tests {
     use super::*;
     use webkit2gtk::SettingsExt;
-    use wry::{WebViewBuilder, WebViewExtUnix};
+    use wry::WebViewBuilder;
 
     #[test]
     #[ignore = "requires a graphical desktop or xvfb-run"]
@@ -251,6 +290,7 @@ mod tests {
         let result = completed.clone();
         let view = WebViewBuilder::new_with_web_context(&mut context)
             .with_incognito(true)
+            .with_user_agent(USER_AGENT)
             .with_new_window_req_handler(super::super::new_window)
             .with_document_title_changed_handler(move |title| {
                 if title == "opened" || title == "blocked" {
@@ -262,7 +302,8 @@ mod tests {
                 r#"<!doctype html><script>
                 window.onload = () => {
                     const popup = window.open("about:blank");
-                    document.title = popup && !popup.closed ? "opened" : "blocked";
+                    document.title = popup && !popup.closed && popup.navigator.userAgent === navigator.userAgent
+                        ? "opened" : "blocked";
                 };
             </script>"#,
             )

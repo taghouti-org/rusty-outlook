@@ -4,6 +4,8 @@ mod child;
 pub(super) use child::Page;
 
 #[cfg(target_os = "linux")]
+mod browser;
+#[cfg(target_os = "linux")]
 mod gtk_host;
 #[cfg(target_os = "linux")]
 pub(crate) use gtk_host::{finish_closing, run};
@@ -30,6 +32,8 @@ impl Account {
         match launch {
             Launch::Work | Launch::WebSmokeTest => Some(Self::Work),
             Launch::Personal => Some(Self::Personal),
+            #[cfg(target_os = "linux")]
+            Launch::Calendar | Launch::Embedded => Some(Self::saved().unwrap_or(Self::Work)),
             Launch::Normal => Self::saved(),
             _ => None,
         }
@@ -228,10 +232,16 @@ impl Profile {
             }).with_html(r#"<!doctype html><meta charset="utf-8"><h1>Outlook view</h1>
                 <script>window.onload = () => { document.title = 'Rusty Outlook engine ready' }</script>"#)
         } else {
+            let url = match online {
+                // This redirect checks browser support before sign-in. /mail/ skips that check.
+                #[cfg(target_os = "linux")]
+                Some(Account::Work) => "https://outlook.office.com/owa/",
+                _ => online.unwrap_or(account).url(),
+            };
             builder
                 .with_navigation_handler(|url| allow_navigation(&url))
                 .with_new_window_req_handler(new_window)
-                .with_url(online.unwrap_or(account).url())
+                .with_url(url)
         }
     }
 }
