@@ -184,8 +184,32 @@ pub struct Session {
     pub http: Client,
     pub settings: Settings,
     tokens: Tokens,
+    saved_token_hash: Option<[u8; 32]>,
     issued: Instant,
     pub warning: Option<String>,
+}
+
+fn token_hash(token: &str) -> [u8; 32] {
+    Sha256::digest(token.as_bytes()).into()
+}
+
+// Another window may have signed out or switched mailboxes since we connected.
+fn update_saved_login(
+    entry: &keyring::Entry,
+    expected: [u8; 32],
+    replacement: Option<&str>,
+) -> Result<bool> {
+    match entry.get_password() {
+        Ok(current) if token_hash(&current) == expected => (),
+        Ok(_) | Err(keyring::Error::NoEntry) => return Ok(false),
+        Err(error) => return Err(error.into()),
+    }
+    match replacement {
+        Some(token) if token_hash(token) != expected => entry.set_password(token)?,
+        Some(_) => (),
+        None => entry.delete_credential()?,
+    }
+    Ok(true)
 }
 
 impl Session {
@@ -202,12 +226,14 @@ impl Session {
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
         let identity = Identity::new(&http, &settings);
+        let mut saved_token_hash = None;
         let tokens = if restore {
             ensure!(settings.remember, "Sign in to continue.");
             let refresh = settings
                 .credential()?
                 .get_password()
                 .context("Could not restore the saved sign-in. Please sign in again.")?;
+            saved_token_hash = Some(token_hash(&refresh));
             identity.renew(refresh)?
         } else if settings.device_code {
             identity.device_login(prompt, cancelled)?
@@ -225,6 +251,7 @@ impl Session {
             http,
             settings,
             tokens,
+            saved_token_hash,
             issued: Instant::now(),
             warning: None,
         })
@@ -232,11 +259,15 @@ impl Session {
 
     // Only persist after the UI accepts the connection. Cancelling sign-in drops the session.
     pub fn save(&mut self) {
+        if self.saved_token_hash.is_some() {
+            self.renew_saved_login();
+            return;
+        }
         let previous = Settings::stored();
+        let same_entry = previous.client_id == self.settings.client_id
+            && previous.tenant == self.settings.tenant;
         if previous.remember
-            && (!self.settings.remember
-                || previous.client_id != self.settings.client_id
-                || previous.tenant != self.settings.tenant)
+            && (!self.settings.remember || !same_entry)
             && previous.delete_credential().is_err()
         {
             self.warning = Some("The previous saved sign-in could not be removed. Unlock the system keyring and use Forget saved sign-in.".into());
@@ -250,16 +281,65 @@ impl Session {
                     .and_then(|entry| Ok(entry.set_password(token)?))
                     .is_ok()
             });
-            if !saved {
+            if saved {
+                self.saved_token_hash = self.tokens.refresh_token.as_deref().map(token_hash);
+            } else {
+                self.settings.remember = false;
+                if previous.remember && same_entry {
+                    self.warning = Some("The previous sign-in is still saved. Unlock the keyring and use Forget saved sign-in to remove it.".into());
+                    return;
+                }
                 self.warning = Some(
                     "The system keyring is unavailable. This session is in memory only.".into(),
                 );
-                self.settings.remember = false;
             }
         }
         if self.settings.save().is_err() {
             self.warning = Some("Could not save your settings on this computer.".into());
         }
+    }
+
+    fn renew_saved_login(&mut self) {
+        let (Some(expected), Some(token)) = (self.saved_token_hash, &self.tokens.refresh_token)
+        else {
+            return;
+        };
+        match self
+            .settings
+            .credential()
+            .and_then(|entry| update_saved_login(&entry, expected, Some(token)))
+        {
+            Ok(true) => self.saved_token_hash = Some(token_hash(token)),
+            Ok(false) => {
+                self.saved_token_hash = None;
+                self.settings.remember = false;
+                self.warning = Some(
+                    "The saved sign-in changed. This window will keep its session in memory only."
+                        .into(),
+                );
+            }
+            Err(_) => {
+                self.warning =
+                    Some("Could not renew the saved sign-in. Unlock your system keyring.".into())
+            }
+        }
+    }
+
+    pub fn sign_out(&mut self) -> Result<()> {
+        if let Some(expected) = self.saved_token_hash {
+            let removed = self.settings
+                .credential()
+                .and_then(|entry| update_saved_login(&entry, expected, None))
+                .context(
+                    "Could not remove the saved sign-in. Unlock the keyring and use Forget saved sign-in.",
+                )?;
+            if removed {
+                self.saved_token_hash = None;
+                self.settings.remember = false;
+                self.settings.save()?;
+            }
+        }
+        Ok(())
     }
 
     pub fn token(&mut self) -> Result<&str> {
@@ -271,9 +351,7 @@ impl Session {
                 .context("Your session expired. Sign in again.")?;
             self.tokens = Identity::new(&self.http, &self.settings).renew(refresh)?;
             self.issued = Instant::now();
-            if self.settings.remember {
-                self.save();
-            }
+            self.renew_saved_login();
         }
         Ok(&self.tokens.access_token)
     }
@@ -484,6 +562,22 @@ fn await_callback(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_old_window_cannot_replace_or_recreate_a_saved_login() {
+        let entry =
+            keyring::Entry::new_with_credential(Box::new(keyring::mock::MockCredential::default()));
+        entry.set_password("first").unwrap();
+        let first = token_hash("first");
+        let second = token_hash("second");
+        assert!(update_saved_login(&entry, first, Some("second")).unwrap());
+        assert!(!update_saved_login(&entry, first, Some("stale")).unwrap());
+        assert!(!update_saved_login(&entry, first, None).unwrap());
+        assert_eq!(entry.get_password().unwrap(), "second");
+        assert!(update_saved_login(&entry, second, None).unwrap());
+        assert!(!update_saved_login(&entry, second, Some("stale")).unwrap());
+        assert!(matches!(entry.get_password(), Err(keyring::Error::NoEntry)));
+    }
 
     #[test]
     fn loopback_accepts_only_the_expected_response() {

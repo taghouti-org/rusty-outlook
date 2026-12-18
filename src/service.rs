@@ -233,7 +233,7 @@ impl Backend {
             Self::Demo(demo) => demo.perform(request),
             Self::Live(session) => {
                 if matches!(request, Request::Disconnect) {
-                    session.settings.forget()?;
+                    session.sign_out()?;
                     return Ok(Reply::Disconnected);
                 }
                 ensure!(
