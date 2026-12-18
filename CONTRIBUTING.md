@@ -6,6 +6,8 @@ sample messages and events and needs no Microsoft account.
 
 ## Reproduce a problem
 
+For suspected vulnerabilities, [report privately](SECURITY.md).
+
 Search [existing issues](https://github.com/Max-Gulda/rusty-outlook/issues)
 first. For a new issue, include the app version or commit, operating system,
 what you expected, what happened, and the shortest steps that reproduce it.

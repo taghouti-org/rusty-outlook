@@ -4,9 +4,11 @@ body:
   - type: markdown
     attributes:
       value: |
-        This report will be public. Use the demo mailbox when possible.
+        This report will be public. [Report a security vulnerability privately](https://github.com/Max-Gulda/rusty-outlook/security/advisories/new).
+
+        Use the demo mailbox when possible.
         Remove email addresses, message contents, sign-in links, codes,
-        cookies, tokens, and session IDs. Keep security reports private.
+        cookies, tokens, and session IDs.
   - type: input
     id: version
     attributes:

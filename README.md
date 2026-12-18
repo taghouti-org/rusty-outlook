@@ -113,6 +113,8 @@ Launch `target/release/rusty-outlook` (`.exe` on Windows) without arguments for 
 
 See the [contribution guide](CONTRIBUTING.md) for the code layout, local tests, and packaging checks. [Report a bug](https://github.com/Max-Gulda/rusty-outlook/issues/new?template=bug_report.yml) using sample data and remove personal information and sign-in details first.
 
+[Report security vulnerabilities privately](SECURITY.md).
+
 [Rusty Teams](https://github.com/danieldaeschle/rusty-teams) inspired the Linux browser profile. Rusty Outlook keeps the mailbox in that window without launching a debugging port or injecting scripts into Outlook.
 
 ## License
