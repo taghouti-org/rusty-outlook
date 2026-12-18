@@ -21,6 +21,7 @@ fn browser_args(data: &Path, account: Account, calendar: bool) -> Result<Vec<OsS
     };
     let mut args = vec![
         directory,
+        "--class=rusty-outlook".into(),
         "--no-first-run".into(),
         "--no-default-browser-check".into(),
         format!("--app={url}").into(),

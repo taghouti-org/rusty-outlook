@@ -38,6 +38,7 @@ fn linux_uses_the_next_available_browser_with_a_private_profile() {
         );
         let args = String::from_utf8(output.stdout).unwrap();
         assert!(args.lines().any(|arg| arg == format!("--app={url}")));
+        assert!(args.lines().any(|arg| arg == "--class=rusty-outlook"));
         let dir = args
             .lines()
             .find_map(|arg| arg.strip_prefix("--user-data-dir="))
