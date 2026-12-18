@@ -1,20 +1,48 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128">
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
   <title>Rusty Outlook</title>
   <defs>
-    <linearGradient id="background" x1="0" x2="0.7" y1="0" y2="1">
-      <stop stop-color="#2787fa"/>
-      <stop offset="1" stop-color="#123e95"/>
+    <clipPath id="envelope">
+      <path d="M19 90c0-7 4-13 10-17l82-53q23.5-15 47 0l82 53c6 4 10 10 10 17v102c0 31-20 52-52 52H71c-32 0-52-21-52-52Z"/>
+    </clipPath>
+    <linearGradient id="pocket" gradientUnits="userSpaceOnUse" x1="140" y1="201" x2="250" y2="175">
+      <stop stop-color="#773d28"/>
+      <stop offset=".68" stop-color="#ae572b"/>
+      <stop offset="1" stop-color="#ca7441"/>
     </linearGradient>
-    <linearGradient id="paper" x1="0" x2="0" y1="0" y2="1">
-      <stop stop-color="#eaf4ff"/>
-      <stop offset="1" stop-color="#b6d6ff"/>
+    <linearGradient id="back" gradientUnits="userSpaceOnUse" x1="147" y1="175" x2="213" y2="59">
+      <stop stop-color="#503a32"/>
+      <stop offset=".63" stop-color="#804327"/>
+      <stop offset="1" stop-color="#994f2e"/>
+    </linearGradient>
+    <linearGradient id="middle" gradientUnits="userSpaceOnUse" x1="73" y1="143" x2="192" y2="56">
+      <stop stop-color="#814228"/>
+      <stop offset=".56" stop-color="#af5325"/>
+      <stop offset="1" stop-color="#ce7240"/>
+    </linearGradient>
+    <linearGradient id="top" gradientUnits="userSpaceOnUse" x1="35" y1="112" x2="148" y2="15">
+      <stop stop-color="#a34f2b"/>
+      <stop offset=".35" stop-color="#ce7138"/>
+      <stop offset="1" stop-color="#e79a64"/>
+    </linearGradient>
+    <linearGradient id="flap" gradientUnits="userSpaceOnUse" x1="55" y1="235" x2="121" y2="150">
+      <stop stop-color="#9b4e2a"/>
+      <stop offset=".38" stop-color="#c26733"/>
+      <stop offset="1" stop-color="#d37a43"/>
+    </linearGradient>
+    <linearGradient id="badge" gradientUnits="userSpaceOnUse" x1="21" y1="119" x2="83" y2="224">
+      <stop stop-color="#b65e32"/>
+      <stop offset=".45" stop-color="#814b2e"/>
+      <stop offset=".9" stop-color="#503b32"/>
+      <stop offset="1" stop-color="#493931"/>
     </linearGradient>
   </defs>
-  <rect x="4" y="4" width="120" height="120" rx="29" fill="url(#background)"/>
-  <rect x="20" y="38" width="88" height="62" rx="10" fill="#10387a" opacity=".38"/>
-  <rect x="20" y="35" width="88" height="62" rx="10" fill="url(#paper)"/>
-  <path d="M22 93 55 65Q64 58 73 65L106 93Q103 97 98 97H30Q25 97 22 93Z" fill="#eff7ff"/>
-  <path d="M20 45Q20 35 30 35H98Q108 35 108 45L108 51 71 79Q64 84 57 79L20 51Z" fill="#1853ad"/>
-  <path d="M20 45Q20 35 30 35H98Q108 35 108 45L71 72Q64 77 57 72Z" fill="#fff"/>
-  <circle cx="97" cy="33" r="15" fill="#ff8849" stroke="#1b5ebc" stroke-width="5"/>
+  <g clip-path="url(#envelope)">
+    <rect width="256" height="256" fill="url(#pocket)"/>
+    <path fill="url(#back)" d="M0 0H256V90H250q0 10-10 16l-108 69H0Z"/>
+    <path fill="url(#middle)" d="M0 0H127l70 45c13 8 13 25 0 33L68 161H0Z"/>
+    <path fill="url(#top)" d="M0 0H127l26 17c13 8 13 25 0 33L40 123H0Z"/>
+    <path fill="url(#flap)" d="M0 90H19q0 10 10 16l139 89c23 15 13 49-15 49H0Z"/>
+  </g>
+  <rect x="6" y="120" width="108" height="108" rx="21" fill="url(#badge)"/>
+  <path fill="#fff" fill-rule="evenodd" d="M60 142c18 0 30 13 30 32s-12 32-30 32-30-13-30-32 12-32 30-32Zm0 12c-10 0-16 8-16 20s6 20 16 20 16-8 16-20-6-20-16-20Z"/>
 </svg>
