@@ -191,6 +191,10 @@ impl EventForm {
                 "%Y-%m-%d %H:%M",
             )
             .context("Enter dates as YYYY-MM-DD and times as HH:MM.")?;
+            ensure!(
+                (1..=9999).contains(&time.year()),
+                "Use a year from 0001 to 9999."
+            );
             local_time(time)
         };
         let start = parse(&self.date, &self.start)?;
@@ -215,6 +219,17 @@ mod tests {
         assert!(form.times().is_ok());
         assert_eq!(monday(date).to_string(), "2026-12-28");
     }
+    #[test]
+    fn event_years_must_fit_the_calendar_date_format() {
+        let mut form = EventForm::new(Local::now().date_naive()).unwrap();
+        form.title = "Planning".into();
+        for date in ["+262142-12-31", "0000-01-01"] {
+            form.date = date.into();
+            form.end_date = date.into();
+            assert!(form.times().is_err(), "accepted {date}");
+        }
+    }
+
     #[test]
     fn converts_graph_fractional_seconds_as_utc() {
         let time = EventTime {
