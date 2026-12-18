@@ -103,7 +103,7 @@ Run the resulting `target/release/rusty-outlook` (`.exe` on Windows) without arg
 
 The tests use local HTTP servers and synthetic Graph data. Run these additional checks in a graphical session, or prefix each command with `xvfb-run -a` on headless Linux.
 
-- `--smoke-test` opens a demo message, verifies the rendered frame and exits.
+- `--smoke-test` checks the account screen and a demo message, then exits. To export both previews, set `RUSTY_OUTLOOK_ACCOUNTS_SCREENSHOT` and `RUSTY_OUTLOOK_DEMO_SCREENSHOT` to separate PNG paths.
 - `--web-smoke-test` opens an isolated web view and checks a local page. Set `RUSTY_OUTLOOK_SMOKE_SITE` to `work` or `personal` to check the corresponding Microsoft sign-in page instead. These online checks stop at sign-in without submitting credentials or accessing a mailbox.
 - On Linux, run `xvfb-run -a cargo test --locked link_opens_a_related_window -- --ignored` to test WebKit pop-up windows with a local page. This graphical test runs separately from the other unit tests.
 - On Wayland, start with `--accounts` and choose **Work or school account**. The picker should close and leave a single responsive Outlook window. Close it and repeat with **Personal Microsoft account**. Stop at sign-in. The Linux `work` smoke test also checks Outlook's browser compatibility redirect in the built-in view.

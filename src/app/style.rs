@@ -68,6 +68,24 @@ pub fn configure(ctx: &Context) {
     });
 }
 
+pub fn logo(ui: &mut Ui, size: f32) {
+    let id = Id::new("rusty-outlook-logo");
+    let cached = ui.data(|data| data.get_temp::<TextureHandle>(id));
+    let texture = cached.unwrap_or_else(|| {
+        let icon = eframe::icon_data::from_png_bytes(crate::ICON_PNG).expect("bundled app icon");
+        let image = ColorImage::from_rgba_unmultiplied(
+            [icon.width as usize, icon.height as usize],
+            &icon.rgba,
+        );
+        let texture = ui
+            .ctx()
+            .load_texture("Rusty Outlook", image, TextureOptions::LINEAR);
+        ui.data_mut(|data| data.insert_temp(id, texture.clone()));
+        texture
+    });
+    ui.image((texture.id(), Vec2::splat(size)));
+}
+
 pub fn title(text: &str) -> RichText {
     RichText::new(text).size(23.).strong().color(INK)
 }
@@ -216,11 +234,7 @@ impl Outlook {
                 ui.add_space(4.);
                 ui.horizontal(|ui| {
                     ui.add_space(6.);
-                    ui.label(
-                        RichText::new(icon::ENVELOPE_SIMPLE)
-                            .size(27.)
-                            .color(Color32::from_rgb(135, 193, 255)),
-                    );
+                    logo(ui, 28.);
                     if !compact {
                         ui.label(
                             RichText::new("Rusty Outlook")

@@ -162,9 +162,7 @@ fn window(account: Account, launch: Launch) -> Result<bool> {
     window.set_title("Rusty Outlook");
     window.set_default_size(1210, 720);
     window.set_size_request(650, 480);
-    let icon = gtk::gdk_pixbuf::Pixbuf::from_read(std::io::Cursor::new(include_bytes!(
-        "../../../assets/icon.png"
-    )))?;
+    let icon = gtk::gdk_pixbuf::Pixbuf::from_read(std::io::Cursor::new(crate::ICON_PNG))?;
     window.set_icon(Some(&icon));
     let bar = HeaderBar::new();
     bar.set_show_close_button(true);

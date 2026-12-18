@@ -10,6 +10,8 @@ mod session;
 
 use eframe::egui;
 
+const ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Launch {
     Normal,
@@ -78,7 +80,7 @@ fn main() -> anyhow::Result<()> {
 }
 
 fn run_native(launch: Launch, error: Option<String>) -> anyhow::Result<()> {
-    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))?;
+    let icon = eframe::icon_data::from_png_bytes(ICON_PNG)?;
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_app_id("rusty-outlook")

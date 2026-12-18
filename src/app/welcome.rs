@@ -7,7 +7,8 @@ impl Outlook {
             .frame(Frame::new().fill(CANVAS))
             .show(ctx, |ui| {
                 ScrollArea::vertical().show(ui, |ui| {
-                    ui.add_space(((ui.available_height() - 510.) * 0.36).max(16.));
+                    let card_height = if self.native_setup { 550. } else { 440. };
+                    ui.add_space(((ui.available_height() - card_height) * 0.48).max(16.));
                     ui.vertical_centered(|ui| {
                         ui.set_max_width(470.);
                         Frame::new()
@@ -19,11 +20,7 @@ impl Outlook {
                                 ui.set_width(410.);
                                 ui.with_layout(Layout::top_down(Align::Min), |ui| {
                                     ui.horizontal(|ui| {
-                                        ui.label(
-                                            RichText::new(icon::ENVELOPE_SIMPLE)
-                                                .size(34.)
-                                                .color(BLUE),
-                                        );
+                                        logo(ui, 36.);
                                         ui.label(title("Rusty Outlook"));
                                         ui.label(muted(concat!("v", env!("CARGO_PKG_VERSION"))));
                                     });
@@ -66,10 +63,10 @@ impl Outlook {
             self.open_web(Account::Personal, ui.ctx());
         }
         ui.checkbox(&mut self.reopen_web, "Open this account type next time")
-            .on_hover_text("You can change this later from Accounts.");
+            .on_hover_text("Reopen the selected account type when Rusty Outlook starts.");
         ui.add_space(6.);
         ui.horizontal_wrapped(|ui| {
-            ui.label(muted("Open in browser"));
+            ui.label(muted("Use default browser"));
             ui.hyperlink_to("Work or school", Account::Work.url());
             ui.label(muted("·"));
             ui.hyperlink_to("Personal", Account::Personal.url());

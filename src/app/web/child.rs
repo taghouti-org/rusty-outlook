@@ -64,7 +64,7 @@ impl Page {
             .frame(Frame::new().fill(WHITE).inner_margin(Margin::symmetric(12,7)))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(icon::ENVELOPE_SIMPLE).size(24.).color(BLUE));
+                    logo(ui, 24.);
                     if ctx.screen_rect().width() > 900. {
                         ui.label(label("Rusty Outlook"));
                         ui.separator();

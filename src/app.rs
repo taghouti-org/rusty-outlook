@@ -86,8 +86,10 @@ impl Outlook {
 
     pub fn new(ctx: &egui::Context, launch: Launch) -> Self {
         style::configure(ctx);
-        let demo = matches!(launch, Launch::Demo | Launch::SmokeTest);
-        let settings = if demo || launch == Launch::WebSmokeTest {
+        let settings = if matches!(
+            launch,
+            Launch::Demo | Launch::SmokeTest | Launch::WebSmokeTest
+        ) {
             Settings::default()
         } else {
             Settings::load()
@@ -101,7 +103,7 @@ impl Outlook {
             return app;
         }
         app.native_setup = launch == Launch::Native || restore;
-        if demo {
+        if launch == Launch::Demo {
             app.connect(ctx, Start::Demo);
         } else if restore {
             app.connect(ctx, Start::Restore);
@@ -536,6 +538,12 @@ impl eframe::App for Outlook {
         if self.screen == Screen::Welcome {
             self.feedback(ctx);
             self.welcome(ctx);
+            if self.smoke_test
+                && !self.demo
+                && check_frame(ctx, "RUSTY_OUTLOOK_ACCOUNTS_SCREENSHOT")
+            {
+                self.connect(ctx, Start::Demo);
+            }
             return;
         }
         let opening = !self.editor_visible || self.editor.is_none();
@@ -551,8 +559,13 @@ impl eframe::App for Outlook {
             self.inbox(ctx);
         }
         self.confirmation(ctx);
-        if self.smoke_test && self.demo && self.detail.is_some() && self.busy.is_none() {
-            check_demo_frame(ctx);
+        if self.smoke_test
+            && self.demo
+            && self.detail.is_some()
+            && self.busy.is_none()
+            && check_frame(ctx, "RUSTY_OUTLOOK_DEMO_SCREENSHOT")
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         if !self.demo
             && self.worker.is_some()
@@ -572,8 +585,8 @@ impl eframe::App for Outlook {
     }
 }
 
-// Wait for the first message before validating the app's own demo framebuffer.
-fn check_demo_frame(ctx: &egui::Context) {
+// Inspect only the app's own framebuffer during the offline smoke test.
+fn check_frame(ctx: &egui::Context, output_variable: &str) -> bool {
     let captured = ctx.input(|input| {
         input.events.iter().find_map(|event| {
             if let egui::Event::Screenshot { image, .. } = event {
@@ -585,7 +598,7 @@ fn check_demo_frame(ctx: &egui::Context) {
         })
     });
     if let Some(frame) = captured {
-        if let Some(path) = std::env::var_os("RUSTY_OUTLOOK_DEMO_SCREENSHOT") {
+        if let Some(path) = std::env::var_os(output_variable) {
             let pixels: Vec<_> = frame.pixels.iter().flat_map(|c| c.to_array()).collect();
             image::save_buffer(
                 path,
@@ -594,11 +607,12 @@ fn check_demo_frame(ctx: &egui::Context) {
                 frame.height() as u32,
                 image::ColorType::Rgba8,
             )
-            .expect("Could not save the requested demo screenshot");
+            .expect("Could not save the requested preview");
         }
-        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        true
     } else {
         ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
         ctx.request_repaint_after(Duration::from_millis(100));
+        false
     }
 }
