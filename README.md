@@ -10,18 +10,17 @@ Sign in with a work, school, or personal Microsoft account to use Outlook on the
 
 ## Get the app
 
-> [!NOTE]
-> The [v0.2.0 preview](https://github.com/Max-Gulda/rusty-outlook/releases/tag/v0.2.0) predates the new Linux sign-in flow, copper icon, and editor fixes. For those changes, [build the current source](#build-from-source).
+[Rusty Outlook v0.3.0 Preview](https://github.com/Max-Gulda/rusty-outlook/releases/tag/v0.3.0) brings a dedicated sign-in window to Linux, a new copper icon, and fixes for drafts and calendar edits.
 
 | Platform | Download | Start |
 | --- | --- | --- |
-| Debian 13 or Ubuntu 24.04, x64 | [Debian package](https://github.com/Max-Gulda/rusty-outlook/releases/download/v0.2.0/rusty-outlook_0.2.0_amd64.deb) | Open in your package installer. |
-| Other Linux, x64 | [Linux archive](https://github.com/Max-Gulda/rusty-outlook/releases/download/v0.2.0/rusty-outlook-linux-x86_64.tar.gz) | Extract and run `./rusty-outlook`. |
-| macOS, Apple silicon | [Apple silicon ZIP](https://github.com/Max-Gulda/rusty-outlook/releases/download/v0.2.0/rusty-outlook-macos-arm64.zip) | Move **Rusty Outlook.app** to Applications. |
-| macOS, Intel | [Intel ZIP](https://github.com/Max-Gulda/rusty-outlook/releases/download/v0.2.0/rusty-outlook-macos-x86_64.zip) | Move **Rusty Outlook.app** to Applications. |
-| Windows, x64 | [Windows ZIP](https://github.com/Max-Gulda/rusty-outlook/releases/download/v0.2.0/rusty-outlook-windows-x86_64.zip) | Extract and run `rusty-outlook.exe`. |
+| Debian 13 or Ubuntu 24.04, x64 | [Debian package](https://github.com/Max-Gulda/rusty-outlook/releases/download/v0.3.0/rusty-outlook_0.3.0_amd64.deb) | Open in your package installer. |
+| Other Linux, x64 | [Linux archive](https://github.com/Max-Gulda/rusty-outlook/releases/download/v0.3.0/rusty-outlook-linux-x86_64.tar.gz) | Extract and run `./rusty-outlook`. |
+| macOS, Apple silicon | [Apple silicon ZIP](https://github.com/Max-Gulda/rusty-outlook/releases/download/v0.3.0/rusty-outlook-macos-arm64.zip) | Move **Rusty Outlook.app** to Applications. |
+| macOS, Intel | [Intel ZIP](https://github.com/Max-Gulda/rusty-outlook/releases/download/v0.3.0/rusty-outlook-macos-x86_64.zip) | Move **Rusty Outlook.app** to Applications. |
+| Windows, x64 | [Windows ZIP](https://github.com/Max-Gulda/rusty-outlook/releases/download/v0.3.0/rusty-outlook-windows-x86_64.zip) | Extract and run `rusty-outlook.exe`. |
 
-Compare the SHA-256 digest of your download with [SHA256SUMS](https://github.com/Max-Gulda/rusty-outlook/releases/download/v0.2.0/SHA256SUMS). See [Releases](https://github.com/Max-Gulda/rusty-outlook/releases) for all builds and release notes.
+Compare the SHA-256 digest of your download with [SHA256SUMS](https://github.com/Max-Gulda/rusty-outlook/releases/download/v0.3.0/SHA256SUMS). See [Releases](https://github.com/Max-Gulda/rusty-outlook/releases) for all builds and release notes.
 
 - **Linux** packages require glibc 2.39 or newer. The Debian package installs GTK 3 and WebKitGTK 4.1 dependencies. For the archive on Ubuntu 24.04, install them with `sudo apt install libgtk-3-0t64 libwebkit2gtk-4.1-0`.
 - **macOS** builds are ad hoc signed and lack Apple notarization. **Windows** builds are unsigned and require the [WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/). Device or organization policies may block preview builds.
@@ -32,7 +31,7 @@ Compare the SHA-256 digest of your download with [SHA256SUMS](https://github.com
 2. Keep **Open this account type next time** selected to skip the picker on future launches.
 3. Complete [Microsoft sign-in](https://support.microsoft.com/en-us/outlook/how-to-sign-in-to-outlook-on-the-web), including any verification your organization requires.
 
-**On Linux**, the current source opens a dedicated Chrome, Chromium, or Edge window. Work and personal accounts have separate browser profiles. Mail and Calendar share the same session for each account type. Right-click the desktop launcher from the current source for **Open calendar**, **Choose an account**, or **Open in the built-in window**.
+**On Linux**, Rusty Outlook opens a dedicated Chrome, Chromium, or Edge window. Work and personal accounts have separate browser profiles. Mail and Calendar share the same session for each account type. If you installed the Debian package, right-click the launcher for **Open calendar**, **Choose an account**, or **Open in the built-in window**.
 
 **On Windows and macOS**, Outlook opens in the built-in web view. Linux also uses this view when no supported browser is available. The toolbar shows the current host and includes mail, calendar, navigation, and account controls.
 
@@ -54,9 +53,10 @@ Compare the SHA-256 digest of your download with [SHA256SUMS](https://github.com
 
 ### Sessions and troubleshooting
 
+- **Upgrading on Linux.** The dedicated browser window has its own profile. You may need to sign in once after switching from the built-in window. To keep using your existing built-in session, launch with `--embedded`.
 - **Switch accounts or sign out.** Use the profile menu in Outlook to sign out. Closing the window keeps the session. Use **Accounts** in the built-in toolbar or launch with `--accounts` to return to the picker.
 - **A browser is required by your organization.** Use the default-browser links on the picker. Your everyday browser, the dedicated browser profile, and the built-in window each manage their own sign-in.
-- **Linux sign-in freezes or reports an unsupported browser.** If you use the v0.2.0 preview, try the default-browser links or [build from source](#build-from-source). The built-in Linux view now identifies itself as Chrome-compatible, so Microsoft may label it as Chrome on Linux.
+- **Linux sign-in freezes or reports an unsupported browser.** Update to the [latest preview](#get-the-app) and try the default-browser links on the picker. The built-in Linux view identifies itself as Chrome-compatible, so Microsoft may label it as Chrome on Linux.
 
 Rusty Outlook stores the startup choice in `startup.json`. The browser manages its own cookies, cache, and session. The native Graph client does not import these credentials.
 
