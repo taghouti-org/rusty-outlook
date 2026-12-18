@@ -62,7 +62,7 @@ fn linux_uses_the_next_available_browser_with_a_private_profile() {
     .unwrap();
     assert_eq!(
         personal,
-        launch("--calendar", "https://outlook.live.com/calendar/0/")
+        launch("--calendar", "https://outlook.live.com/calendar/0/?nlp=1")
     );
 }
 

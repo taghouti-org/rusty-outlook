@@ -60,8 +60,9 @@ xvfb-run -a cargo test --release --locked link_opens_a_related_window -- --ignor
 For changes to sign-in, test both account choices from `--accounts`. On
 Wayland, verify that the picker closes and leaves one responsive window.
 To check Microsoft's public sign-in pages in the built-in view, set
-`RUSTY_OUTLOOK_SMOKE_SITE` to `work` or `personal` for `--web-smoke-test`.
-These optional online tests stop before authentication.
+`RUSTY_OUTLOOK_SMOKE_SITE` to `work`, `personal`, `work-calendar`, or
+`personal-calendar` for `--web-smoke-test`. These optional online tests stop
+before authentication.
 
 Pull requests that change the app or packaging run desktop checks on
 Linux, Windows, and both Mac architectures. The manual

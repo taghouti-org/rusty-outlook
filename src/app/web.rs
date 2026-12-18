@@ -42,7 +42,7 @@ impl Account {
     pub fn calendar(self) -> &'static str {
         match self {
             Self::Work => "https://outlook.office.com/calendar/",
-            Self::Personal => "https://outlook.live.com/calendar/0/",
+            Self::Personal => "https://outlook.live.com/calendar/0/?nlp=1",
         }
     }
 
@@ -195,8 +195,12 @@ impl Profile {
         let checking = self.temporary.is_some();
         let online = if checking {
             match std::env::var("RUSTY_OUTLOOK_SMOKE_SITE").as_deref() {
-                Ok("work") => Some(Account::Work),
-                Ok("personal") => Some(Account::Personal),
+                // This redirect checks Linux browser support before sign-in. /mail/ skips it.
+                Ok("work") if cfg!(target_os = "linux") => Some("https://outlook.office.com/owa/"),
+                Ok("work") => Some(Account::Work.url()),
+                Ok("personal") => Some(Account::Personal.url()),
+                Ok("work-calendar") => Some(Account::Work.calendar()),
+                Ok("personal-calendar") => Some(Account::Personal.calendar()),
                 _ => None,
             }
         } else {
@@ -232,16 +236,10 @@ impl Profile {
             }).with_html(r#"<!doctype html><meta charset="utf-8"><h1>Outlook view</h1>
                 <script>window.onload = () => { document.title = 'Rusty Outlook engine ready' }</script>"#)
         } else {
-            let url = match online {
-                // This redirect checks browser support before sign-in. /mail/ skips that check.
-                #[cfg(target_os = "linux")]
-                Some(Account::Work) => "https://outlook.office.com/owa/",
-                _ => online.unwrap_or(account).url(),
-            };
             builder
                 .with_navigation_handler(|url| allow_navigation(&url))
                 .with_new_window_req_handler(new_window)
-                .with_url(url)
+                .with_url(online.unwrap_or_else(|| account.url()))
         }
     }
 }

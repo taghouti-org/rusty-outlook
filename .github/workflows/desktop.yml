@@ -111,9 +111,9 @@ jobs:
           & ./target/check/rusty-outlook.exe --web-smoke-test | Out-Host
           exit $LASTEXITCODE
 
-      - name: Check both Microsoft sign-in pages
+      - name: Check Microsoft sign-in for mail and calendar
         if: inputs.check_sign_in && runner.os != 'Windows'
-        timeout-minutes: 3
+        timeout-minutes: 5
         shell: bash
         run: |
           if [[ "$RUNNER_OS" == 'Linux' ]]; then
@@ -121,17 +121,17 @@ jobs:
           else
             app=("target/check/Rusty Outlook.app/Contents/MacOS/rusty-outlook")
           fi
-          for site in work personal; do
+          for site in work personal work-calendar personal-calendar; do
             echo "Checking $site sign-in"
             RUSTY_OUTLOOK_SMOKE_SITE=$site "${app[@]}" --web-smoke-test
           done
 
-      - name: Check both Microsoft sign-in pages on Windows
+      - name: Check Microsoft sign-in for mail and calendar on Windows
         if: inputs.check_sign_in && runner.os == 'Windows'
-        timeout-minutes: 3
+        timeout-minutes: 5
         shell: pwsh
         run: |
-          foreach ($site in @('work', 'personal')) {
+          foreach ($site in @('work', 'personal', 'work-calendar', 'personal-calendar')) {
             Write-Output "Checking $site sign-in"
             $env:RUSTY_OUTLOOK_SMOKE_SITE = $site
             & ./target/check/rusty-outlook.exe --web-smoke-test | Out-Host
