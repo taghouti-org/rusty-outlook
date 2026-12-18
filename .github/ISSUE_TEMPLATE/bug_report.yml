@@ -1,0 +1,49 @@
+name: Bug report
+description: Report a problem with Rusty Outlook.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report will be public. Use the demo mailbox when possible.
+        Remove email addresses, message contents, sign-in links, codes,
+        cookies, tokens, and session IDs. Keep security reports private.
+  - type: input
+    id: version
+    attributes:
+      label: App version or commit
+      description: Include the package name or commit if you built from source.
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Operating system and version
+      description: On Linux, include your browser and whether you use Wayland or X11.
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Where did the problem occur?
+      options:
+        - Installation or startup
+        - Account picker
+        - Dedicated browser window
+        - Built-in web view
+        - Native Microsoft Graph client
+        - Offline demo
+        - Unsure
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce it?
+      description: Give the shortest steps, starting from launching the app.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened and what did you expect?
+      description: Share a redacted error message if it helps.
+    validations:
+      required: true
