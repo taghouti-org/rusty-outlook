@@ -1,3 +1,4 @@
+use crate::graph::ItemVersion;
 use crate::mail::Recipient;
 use crate::session::random_id;
 use anyhow::{ensure, Context, Result};
@@ -23,6 +24,7 @@ pub fn week_bounds(week: NaiveDate) -> Result<(DateTime<Utc>, DateTime<Utc>)> {
 #[derive(Clone, Debug)]
 pub struct Appointment {
     pub id: String,
+    pub etag: Option<String>,
     pub title: String,
     pub start: DateTime<Local>,
     pub end: DateTime<Local>,
@@ -36,6 +38,13 @@ pub struct Appointment {
 }
 
 impl Appointment {
+    pub fn version(&self) -> ItemVersion {
+        ItemVersion {
+            id: self.id.clone(),
+            etag: self.etag.clone(),
+        }
+    }
+
     pub fn on_day(&self, date: NaiveDate) -> bool {
         let start = date.and_hms_opt(0, 0, 0).unwrap();
         self.end.naive_local() > start && self.start.naive_local() < start + Duration::days(1)
@@ -58,6 +67,8 @@ impl Appointment {
 #[serde(rename_all = "camelCase")]
 pub struct GraphEvent {
     id: String,
+    #[serde(rename = "@odata.etag")]
+    etag: Option<String>,
     subject: Option<String>,
     start: EventTime,
     end: EventTime,
@@ -106,6 +117,7 @@ impl TryFrom<GraphEvent> for Appointment {
     fn try_from(event: GraphEvent) -> Result<Self> {
         Ok(Self {
             id: event.id,
+            etag: event.etag,
             title: event
                 .subject
                 .filter(|s| !s.is_empty())
@@ -131,7 +143,7 @@ impl TryFrom<GraphEvent> for Appointment {
 
 #[derive(Clone)]
 pub struct EventForm {
-    pub id: Option<String>,
+    pub original: Option<ItemVersion>,
     pub transaction_id: String,
     pub title: String,
     pub date: String,
@@ -145,7 +157,7 @@ pub struct EventForm {
 impl EventForm {
     pub fn new(date: NaiveDate) -> Result<Self> {
         Ok(Self {
-            id: None,
+            original: None,
             transaction_id: random_id()?,
             title: String::new(),
             date: date.to_string(),
@@ -159,7 +171,7 @@ impl EventForm {
 
     pub fn edit(item: &Appointment) -> Self {
         Self {
-            id: Some(item.id.clone()),
+            original: Some(item.version()),
             transaction_id: String::new(),
             title: item.title.clone(),
             date: item.start.date_naive().to_string(),

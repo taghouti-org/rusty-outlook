@@ -16,6 +16,7 @@ use eframe::egui;
 use egui_phosphor::regular as icon;
 
 use crate::calendar::{Appointment, EventForm};
+use crate::graph::ItemVersion;
 use crate::mail::{Compose, Detail, Flag, Folder};
 use crate::service::{Activity, Change, Event, Messages, Reply, Request, Start, Worker};
 use crate::session::{Prompt, Settings};
@@ -44,7 +45,7 @@ enum Editor {
 enum Confirmation {
     Discard,
     Close,
-    DeleteEvent(String),
+    DeleteEvent(ItemVersion),
 }
 
 pub struct Outlook {
@@ -307,13 +308,7 @@ impl Outlook {
                                 self.prompt = None;
                                 self.worker = None;
                             }
-                            let mut message = format!("{error:#}");
-                            if busy == Some(Activity::Sending) {
-                                message.push_str(
-                                    " Check Sent before retrying to avoid duplicate messages.",
-                                );
-                            }
-                            self.error = Some(message);
+                            self.error = Some(format!("{error:#}"));
                         }
                     }
                 }
@@ -350,7 +345,9 @@ impl Outlook {
                         let before = self.messages.items.iter().find(|m| m.id == detail.id);
                         let after = page.items.iter().find(|m| m.id == detail.id);
                         if let Some(current) = after {
-                            if before.is_none_or(|old| old.change_key != current.change_key) {
+                            if before.is_none_or(|old| {
+                                old.change_key != current.change_key || old.etag != current.etag
+                            }) {
                                 // A draft may have changed in another client since it was opened.
                                 reload = Some(current.id.clone());
                                 self.detail = None;
@@ -499,7 +496,7 @@ impl Outlook {
         });
         if accept {
             match self.confirm.take().unwrap() {
-                Confirmation::DeleteEvent(id) => self.request(Request::RemoveEvent(id)),
+                Confirmation::DeleteEvent(item) => self.request(Request::RemoveEvent(item)),
                 Confirmation::Close => {
                     self.closing = true;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);

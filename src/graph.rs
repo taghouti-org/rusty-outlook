@@ -17,6 +17,13 @@ use crate::service::{save_file, Change, Messages, Reply, Request};
 
 const GRAPH: &str = "https://graph.microsoft.com/v1.0/me";
 const FIELDS: &str = "id,changeKey,subject,from,replyTo,toRecipients,ccRecipients,bccRecipients,receivedDateTime,isRead,isDraft,flag,hasAttachments,bodyPreview,webLink";
+const EVENT_FIELDS: &str = "id,subject,start,end,location,isAllDay,isOrganizer,isCancelled,type,bodyPreview,organizer,attendees,webLink";
+
+#[derive(Clone, Debug)]
+pub struct ItemVersion {
+    pub id: String,
+    pub etag: Option<String>,
+}
 
 #[derive(Deserialize)]
 struct Page<T> {
@@ -66,6 +73,22 @@ impl<'a> Graph<'a> {
         Ok(self.http.get(graph_url(link)?).bearer_auth(self.token))
     }
 
+    fn versioned(
+        &self,
+        method: Method,
+        collection: &str,
+        item: &ItemVersion,
+    ) -> Result<RequestBuilder> {
+        let etag = item
+            .etag
+            .as_deref()
+            .filter(|tag| !tag.trim().is_empty() && tag.trim() != "*")
+            .context("The item has no version. Refresh or edit it in Outlook.")?;
+        Ok(self
+            .request(method, &[collection, &item.id])
+            .header(reqwest::header::IF_MATCH, etag))
+    }
+
     fn send(request: RequestBuilder) -> Result<Response> {
         let response = request
             .send()
@@ -82,6 +105,9 @@ impl<'a> Graph<'a> {
             }
             StatusCode::NOT_FOUND => {
                 bail!("This item or folder is unavailable. Refresh to see the latest changes.")
+            }
+            StatusCode::PRECONDITION_FAILED => {
+                bail!("This item changed in Outlook. Copy any unsaved edits, then refresh and reopen it.")
             }
             StatusCode::TOO_MANY_REQUESTS => {
                 let seconds = response
@@ -231,15 +257,15 @@ impl<'a> Graph<'a> {
                 .request(Method::POST, &["sendMail"])
                 .json(&json!({"message":message})),
             ComposeKind::New => self.request(Method::POST, &["messages"]).json(&message),
-            ComposeKind::Draft(id) => {
+            ComposeKind::Draft(draft) => {
                 let patch = self
-                    .request(Method::PATCH, &["messages", id])
+                    .versioned(Method::PATCH, "messages", draft)?
                     .json(&message);
                 Self::send(patch).context("Could not update the draft.")?;
                 if !send {
                     return Ok(Reply::Written(false));
                 }
-                self.request(Method::POST, &["messages", id, "send"])
+                self.request(Method::POST, &["messages", &draft.id, "send"])
             }
             ComposeKind::Reply(id) | ComposeKind::Forward(id) => {
                 let action = if matches!(form.kind, ComposeKind::Reply(_)) {
@@ -251,22 +277,34 @@ impl<'a> Graph<'a> {
                     .json(&json!({"message":message,"comment":form.text}))
             }
         };
-        let response = Self::send(request)?;
         if send {
+            let response = Self::send(request)
+                .context("Check Sent before retrying to avoid duplicate messages.")?;
             ensure!(
                 response.status() == StatusCode::ACCEPTED,
-                "Microsoft did not confirm the send request."
+                "Microsoft did not confirm the send request. Check Sent before retrying."
             );
+        } else {
+            Self::send(request)?;
         }
         Ok(Reply::Written(send))
     }
 
     fn week(&self, date: NaiveDate) -> Result<Reply> {
         let (start, end) = week_bounds(crate::calendar::monday(date))?;
-        let request = self.request(Method::GET, &["calendarView"])
-            .query(&[("startDateTime",start.to_rfc3339_opts(SecondsFormat::Secs,true)),
-                ("endDateTime",end.to_rfc3339_opts(SecondsFormat::Secs,true))])
-            .query(&[("$top","100"),("$select","id,subject,start,end,location,isAllDay,isOrganizer,isCancelled,type,bodyPreview,organizer,attendees,webLink")]);
+        let request = self
+            .request(Method::GET, &["calendarView"])
+            .query(&[
+                (
+                    "startDateTime",
+                    start.to_rfc3339_opts(SecondsFormat::Secs, true),
+                ),
+                (
+                    "endDateTime",
+                    end.to_rfc3339_opts(SecondsFormat::Secs, true),
+                ),
+            ])
+            .query(&[("$top", "100"), ("$select", EVENT_FIELDS)]);
         let mut page: Page<GraphEvent> = Self::send(request)?.json()?;
         let mut events = Vec::new();
         loop {
@@ -287,11 +325,15 @@ impl<'a> Graph<'a> {
                 "dateTime": time.to_utc().format("%Y-%m-%dT%H:%M:%S").to_string(), "timeZone":"UTC"
             })
         };
-        let mut data = json!({"subject":form.title,"start":utc(start),"end":utc(end),
-            "location":{"displayName":form.location}});
-        let request = if let Some(id) = form.id {
+        let mut data = json!({
+            "subject": form.title,
+            "start": utc(start),
+            "end": utc(end),
+            "location": { "displayName": form.location }
+        });
+        let request = if let Some(original) = &form.original {
             // bodyPreview can be truncated and must never overwrite an existing event body.
-            self.request(Method::PATCH, &["events", &id])
+            self.versioned(Method::PATCH, "events", original)?
         } else {
             data["body"] = json!({"contentType":"Text","content":form.notes});
             data["transactionId"] = json!(form.transaction_id);
@@ -332,8 +374,8 @@ impl<'a> Graph<'a> {
             }
             Request::Week(week) => self.week(week),
             Request::SaveEvent(form) => self.save_event(form),
-            Request::RemoveEvent(id) => {
-                Self::send(self.request(Method::DELETE, &["events", &id]))?;
+            Request::RemoveEvent(original) => {
+                Self::send(self.versioned(Method::DELETE, "events", &original)?)?;
                 Ok(Reply::RemovedEvent)
             }
             Request::Disconnect => unreachable!("disconnect is handled by the worker"),

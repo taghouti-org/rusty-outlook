@@ -116,6 +116,7 @@ impl Demo {
             };
             demo.events.push(Appointment {
                 id: index.to_string(),
+                etag: None,
                 title: title.into(),
                 start,
                 end: start + Duration::hours(1),
@@ -154,14 +155,14 @@ impl Demo {
             }
         }
         self.counter += 1;
-        let id = if let ComposeKind::Draft(id) = form.kind {
+        let id = if let ComposeKind::Draft(draft) = form.kind {
             let index = self
                 .letters
                 .iter()
-                .position(|l| l.message.id == id && l.message.is_draft)
+                .position(|l| l.message.id == draft.id && l.message.is_draft)
                 .context("Draft not found.")?;
             files = self.letters.remove(index).files;
-            id
+            draft.id
         } else {
             self.counter.to_string()
         };
@@ -194,11 +195,11 @@ impl Demo {
 
     fn save_event(&mut self, form: EventForm) -> Result<Reply> {
         let (start, end) = form.times()?;
-        if let Some(id) = form.id {
+        if let Some(original) = form.original {
             let item = self
                 .events
                 .iter_mut()
-                .find(|e| e.id == id)
+                .find(|e| e.id == original.id)
                 .context("Event not found.")?;
             item.start = start;
             item.end = end;
@@ -207,6 +208,7 @@ impl Demo {
         } else {
             self.events.push(Appointment {
                 id: form.transaction_id,
+                etag: None,
                 title: form.title,
                 start,
                 end,
@@ -304,11 +306,11 @@ impl Demo {
                 Ok(Reply::Week(date, events))
             }
             Request::SaveEvent(form) => self.save_event(form),
-            Request::RemoveEvent(id) => {
+            Request::RemoveEvent(original) => {
                 let index = self
                     .events
                     .iter()
-                    .position(|e| e.id == id)
+                    .position(|e| e.id == original.id)
                     .context("Event not found.")?;
                 ensure!(
                     self.events[index].personal,

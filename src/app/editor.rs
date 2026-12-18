@@ -131,7 +131,7 @@ fn event_fields(ui: &mut Ui, form: &mut EventForm, opening: bool) {
             );
         });
     }
-    if form.id.is_none() {
+    if form.original.is_none() {
         ui.add_space(8.);
         ui.add(
             TextEdit::multiline(&mut form.notes)
@@ -167,7 +167,7 @@ impl Outlook {
                         ComposeKind::Forward(_) => "Forward",
                         ComposeKind::Draft(_) => "Edit draft",
                     },
-                    Editor::Event(form) if form.id.is_some() => "Edit event",
+                    Editor::Event(form) if form.original.is_some() => "Edit event",
                     Editor::Event(_) => "New personal event",
                 };
                 ui.horizontal_wrapped(|ui| {

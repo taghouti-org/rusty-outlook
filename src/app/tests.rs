@@ -176,7 +176,7 @@ fn calendar_keeps_the_selected_day_and_never_uses_a_stale_week() {
     app.refresh();
     finish(&mut app);
     assert_eq!(app.event_id.as_ref(), Some(&id));
-    app.request(Request::RemoveEvent(id));
+    app.request(Request::RemoveEvent(app.events[0].version()));
     finish(&mut app);
     assert!(app.event_id.is_none() && app.events.is_empty());
 }

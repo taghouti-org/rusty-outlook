@@ -1,3 +1,4 @@
+use crate::graph::ItemVersion;
 use anyhow::{ensure, Context, Result};
 use chrono::{DateTime, Local, Utc};
 use email_address::EmailAddress;
@@ -54,6 +55,8 @@ impl Folder {
 #[serde(rename_all = "camelCase")]
 pub struct Message {
     pub id: String,
+    #[serde(rename = "@odata.etag")]
+    pub etag: Option<String>,
     pub change_key: Option<String>,
     pub subject: Option<String>,
     pub from: Option<Recipient>,
@@ -286,7 +289,7 @@ pub enum ComposeKind {
     New,
     Reply(String),
     Forward(String),
-    Draft(String),
+    Draft(ItemVersion),
 }
 
 #[derive(Default, Clone)]
@@ -362,7 +365,10 @@ impl Compose {
 
     pub fn edit(message: &Message, detail: &Detail) -> Self {
         Self {
-            kind: ComposeKind::Draft(message.id.clone()),
+            kind: ComposeKind::Draft(ItemVersion {
+                id: message.id.clone(),
+                etag: message.etag.clone(),
+            }),
             to: addresses(&message.to_recipients),
             cc: addresses(&message.cc_recipients),
             bcc: addresses(&message.bcc_recipients),

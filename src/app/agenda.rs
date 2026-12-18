@@ -148,7 +148,7 @@ impl Outlook {
                                     }
                                     if ui.button(RichText::new("Remove").color(ERROR)).clicked() {
                                         self.confirm =
-                                            Some(Confirmation::DeleteEvent(event.id.clone()));
+                                            Some(Confirmation::DeleteEvent(event.version()));
                                     }
                                 }
                                 web_link(ui, event.link.as_deref());

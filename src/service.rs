@@ -8,7 +8,7 @@ use std::thread;
 
 use crate::calendar::{Appointment, EventForm};
 use crate::demo::Demo;
-use crate::graph::Graph;
+use crate::graph::{Graph, ItemVersion};
 use crate::mail::{Compose, Detail, Folder, Message};
 use crate::session::{Prompt, Session, Settings};
 use anyhow::{ensure, Context, Result};
@@ -57,14 +57,13 @@ pub enum Request {
     },
     Week(NaiveDate),
     SaveEvent(EventForm),
-    RemoveEvent(String),
+    RemoveEvent(ItemVersion),
     Disconnect,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Activity {
     Profile,
-    Sending,
     SigningOut,
     Working(&'static str),
 }
@@ -73,7 +72,6 @@ impl Activity {
     pub fn label(self) -> &'static str {
         match self {
             Self::Profile => "Opening mailbox…",
-            Self::Sending => "Sending…",
             Self::SigningOut => "Signing out…",
             Self::Working(label) => label,
         }
@@ -87,7 +85,7 @@ impl Request {
             Self::List { .. } => "Loading messages…",
             Self::Open(_) => "Opening message…",
             Self::Change(..) => "Updating message…",
-            Self::Write(_, true) => return Activity::Sending,
+            Self::Write(_, true) => "Sending…",
             Self::Write(_, false) => "Saving draft…",
             Self::Download { .. } => "Saving attachment…",
             Self::Week(_) => "Loading calendar…",

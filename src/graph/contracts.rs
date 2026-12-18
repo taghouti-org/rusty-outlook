@@ -9,6 +9,7 @@ struct Exchange {
     url: Url,
     body: Value,
     prefer: Option<String>,
+    if_match: Option<String>,
 }
 
 // Only the test client can change Graph's base URL. No mailbox or credentials are required.
@@ -41,6 +42,7 @@ fn exercise(responses: Vec<(u16, Value)>, run: impl FnOnce(Graph<'_>)) -> Vec<Ex
                     serde_json::from_slice(&raw).unwrap()
                 },
                 prefer: header("Prefer"),
+                if_match: header("If-Match"),
             });
             let body = if data.is_null() {
                 Vec::new()
@@ -179,28 +181,47 @@ fn preserves_thread_semantics_and_encodes_files() {
 }
 
 #[test]
-fn failed_draft_update_does_not_send_and_success_sends_existing_id() {
+fn a_stale_draft_is_never_sent_and_a_fresh_one_keeps_its_id() {
     let calls = exercise(
         vec![
-            (400, json!({"error":{"code":"InvalidRequest"}})),
+            (412, json!({"error":{"code":"ErrorIrresolvableConflict"}})),
             (200, json!({})),
             (202, Value::Null),
         ],
         |graph| {
-            let draft = Compose {
-                to: "sam@example.org".into(),
-                text: "Hello".into(),
-                kind: ComposeKind::Draft("draft".into()),
-                ..Default::default()
+            let draft = |version: &str| {
+                let message = serde_json::from_value(json!({
+                    "id": "draft", "isDraft": true, "@odata.etag": version,
+                    "subject": "Hello", "toRecipients": [{"emailAddress":{"address":"sam@example.org"}}]
+                })).unwrap();
+                Compose::edit(&message, &Detail::default())
             };
-            assert!(graph.write(&draft, true).is_err());
-            assert!(graph.write(&draft, true).is_ok());
+            let error = graph.write(&draft(r#"W/"old""#), true).err().unwrap();
+            assert!(format!("{error:#}").contains("changed"));
+            graph.write(&draft(r#"W/"new""#), true).unwrap();
         },
     );
     assert_eq!(calls[0].method, "PATCH");
+    assert_eq!(calls[0].if_match.as_deref(), Some(r#"W/"old""#));
     assert_eq!(calls[1].method, "PATCH");
+    assert_eq!(calls[1].if_match.as_deref(), Some(r#"W/"new""#));
     assert_eq!(calls[2].url.path(), "/v1.0/me/messages/draft/send");
     assert_eq!(calls[2].method, "POST");
+    assert!(calls[2].if_match.is_none());
+}
+
+#[test]
+fn missing_item_versions_cannot_bypass_the_edit_check() {
+    exercise(vec![], |graph| {
+        for etag in [None, Some(String::new()), Some("*".into())] {
+            let item = ItemVersion {
+                id: "original".into(),
+                etag,
+            };
+            assert!(graph.versioned(Method::PATCH, "messages", &item).is_err());
+            assert!(graph.versioned(Method::DELETE, "events", &item).is_err());
+        }
+    });
 }
 
 #[test]
@@ -242,6 +263,7 @@ fn read_and_flag_changes_only_update_the_requested_properties() {
 fn calendar_list_hides_cancellations_and_only_edits_personal_events() {
     let personal = json!({
         "id":"work","subject":"Focus","isCancelled":false,"isOrganizer":true,
+        "@odata.etag": r#"W/"calendar""#,
         "isAllDay":false,"type":"singleInstance","attendees":[],
         "location":{"displayName":"Desk"},"bodyPreview":"Only the start...",
         "start":{"dateTime":"2026-12-17T13:00:00.0000000","timeZone":"UTC"},
@@ -272,17 +294,17 @@ fn calendar_list_hides_cancellations_and_only_edits_personal_events() {
             let mut edit = EventForm::edit(item);
             edit.location = "Studio".into();
             graph.save_event(edit).unwrap();
-            graph
-                .perform(Request::RemoveEvent(item.id.clone()))
-                .unwrap();
+            graph.perform(Request::RemoveEvent(item.version())).unwrap();
         },
     );
     assert_eq!(calls[1].url.path(), "/v1.0/me/events/work");
     assert_eq!(calls[1].method, "PATCH");
+    assert_eq!(calls[1].if_match.as_deref(), Some(r#"W/"calendar""#));
     assert_eq!(calls[1].body["location"]["displayName"], "Studio");
     assert!(calls[1].body.get("body").is_none());
     assert!(calls[1].body.get("transactionId").is_none());
     assert_eq!(calls[2].method, "DELETE");
+    assert_eq!(calls[2].if_match.as_deref(), Some(r#"W/"calendar""#));
     assert_eq!(calls[2].url.path(), "/v1.0/me/events/work");
 }
 
