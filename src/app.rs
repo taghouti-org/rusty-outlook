@@ -536,10 +536,10 @@ impl eframe::App for Outlook {
             self.welcome(ctx);
             return;
         }
+        let opening = !self.editor_visible || self.editor.is_none();
         self.shortcuts(ctx);
         self.sidebar(ctx);
         self.feedback(ctx);
-        let opening = !self.editor_visible;
         self.editor_visible = self.editor.is_some();
         if self.editor_visible {
             self.edit(ctx, opening);

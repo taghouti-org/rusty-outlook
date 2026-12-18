@@ -148,9 +148,13 @@ impl Outlook {
         let Some(editor) = &mut self.editor else {
             return;
         };
-        let mut submit = None;
+        if opening {
+            // Reused field IDs must not carry undo history into another message or event.
+            ctx.data_mut(|data| data.remove_by_type::<text_edit::TextEditState>());
+        }
+        let mut send = false;
         let mut discard = false;
-        let save = self.busy.is_none()
+        let mut save = self.busy.is_none()
             && self.confirm.is_none()
             && ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::S));
         CentralPanel::default()
@@ -177,32 +181,18 @@ impl Outlook {
                     ui.horizontal_wrapped(|ui| {
                         match editor {
                             Editor::Letter(form) => {
-                                let send = ui
+                                send = ui
                                     .add(primary(format!("{}  Send", icon::PAPER_PLANE_TILT)))
                                     .clicked();
-                                let draft =
+                                save =
                                     matches!(form.kind, ComposeKind::New | ComposeKind::Draft(_))
                                         && (ui
                                             .button(format!("{}  Save draft", icon::FLOPPY_DISK))
                                             .clicked()
                                             || save);
-                                if send || draft {
-                                    match form.validate(send) {
-                                        Ok(()) => {
-                                            submit =
-                                                Some(Request::Write(Box::new(form.clone()), send))
-                                        }
-                                        Err(error) => self.error = Some(error.to_string()),
-                                    }
-                                }
                             }
-                            Editor::Event(form) => {
-                                if ui.add(primary("Save event")).clicked() || save {
-                                    match form.times() {
-                                        Ok(_) => submit = Some(Request::SaveEvent(form.clone())),
-                                        Err(error) => self.error = Some(error.to_string()),
-                                    }
-                                }
+                            Editor::Event(_) => {
+                                save |= ui.add(primary("Save event")).clicked();
                             }
                         }
                         discard = ui.button("Discard").clicked();
@@ -213,6 +203,8 @@ impl Outlook {
                         .show(ui, |ui| match editor {
                             Editor::Letter(form) => {
                                 if let Err(error) = message_fields(ui, form, opening) {
+                                    send = false;
+                                    save = false;
                                     self.error = Some(error.to_string());
                                 }
                             }
@@ -220,11 +212,20 @@ impl Outlook {
                         });
                 });
             });
-        if let Some(request) = submit {
-            self.request(request);
-        }
         if discard {
             self.confirm = Some(Confirmation::Discard);
+        } else if send || save {
+            // TextEdit processes this frame's keystrokes after the toolbar.
+            let request = match editor {
+                Editor::Letter(form) => form
+                    .validate(send)
+                    .map(|()| Request::Write(Box::new(form.clone()), send)),
+                Editor::Event(form) => form.times().map(|_| Request::SaveEvent(form.clone())),
+            };
+            match request {
+                Ok(request) => self.request(request),
+                Err(error) => self.error = Some(error.to_string()),
+            }
         }
     }
 }

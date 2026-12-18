@@ -11,6 +11,71 @@ fn finish(app: &mut Outlook) {
     assert!(app.error.is_none(), "unexpected error: {:?}", app.error);
 }
 
+fn editor_frame(app: &mut Outlook, ctx: &egui::Context, opening: bool, events: Vec<egui::Event>) {
+    let input = egui::RawInput {
+        events,
+        ..Default::default()
+    };
+    let _ = ctx.run(input, |ctx| app.edit(ctx, opening));
+}
+
+fn command(key: egui::Key) -> egui::Event {
+    egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    }
+}
+
+#[test]
+fn undo_in_a_new_message_cannot_restore_an_old_recipient() {
+    let ctx = egui::Context::default();
+    let mut app = Outlook::signed_out(Settings::default());
+    app.editor = Some(Editor::Letter(Compose {
+        to: "previous@example.org".into(),
+        ..Default::default()
+    }));
+    editor_frame(&mut app, &ctx, true, vec![]);
+    editor_frame(&mut app, &ctx, false, vec![]);
+    app.editor = Some(Editor::Letter(Compose::default()));
+    editor_frame(&mut app, &ctx, true, vec![]);
+    editor_frame(&mut app, &ctx, false, vec![command(egui::Key::Z)]);
+    let Some(Editor::Letter(form)) = app.editor else {
+        panic!("expected an open message");
+    };
+    assert!(form.to.is_empty(), "undo restored {}", form.to);
+}
+
+#[test]
+fn save_includes_edits_from_the_same_frame() {
+    let ctx = egui::Context::default();
+    let mut app = Outlook::new(&ctx, Launch::Demo);
+    finish(&mut app);
+    app.editor = Some(Editor::Letter(Compose {
+        subject: "Draft".into(),
+        ..Default::default()
+    }));
+    editor_frame(&mut app, &ctx, true, vec![]);
+    editor_frame(
+        &mut app,
+        &ctx,
+        false,
+        vec![
+            egui::Event::Text("new@example.org".into()),
+            command(egui::Key::S),
+        ],
+    );
+    finish(&mut app);
+    app.list(Folder::Drafts, String::new());
+    finish(&mut app);
+    assert_eq!(
+        crate::mail::addresses(&app.messages.items[0].to_recipients),
+        "new@example.org"
+    );
+}
+
 #[test]
 fn permissions_guard_both_the_editor_and_the_service() {
     let mut app = Outlook::signed_out(Settings::default());
