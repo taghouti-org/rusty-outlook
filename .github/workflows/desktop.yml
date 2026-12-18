@@ -1,6 +1,10 @@
 name: Build desktop apps
 
 on:
+  pull_request:
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
   workflow_dispatch:
     inputs:
       check_sign_in:
@@ -17,7 +21,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     env:
-      RUSTY_OUTLOOK_DEFAULT_CLIENT_ID: ${{ vars.RUSTY_OUTLOOK_DEFAULT_CLIENT_ID }}
+      RUSTY_OUTLOOK_DEFAULT_CLIENT_ID: ${{ github.event_name == 'workflow_dispatch' && vars.RUSTY_OUTLOOK_DEFAULT_CLIENT_ID || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -39,14 +43,21 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config libdbus-1-dev libx11-dev libxi-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libgl1-mesa-dev libgl1-mesa-dri libgtk-3-dev libwebkit2gtk-4.1-dev adwaita-icon-theme xvfb xauth desktop-file-utils jq
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libdbus-1-dev libx11-dev libxi-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libgl1-mesa-dev \
+            libgl1-mesa-dri libgtk-3-dev libwebkit2gtk-4.1-dev adwaita-icon-theme \
+            xvfb xauth desktop-file-utils jq shellcheck
 
       - name: Use stable Rust
         run: rustup default stable
 
-      - name: Check formatting
+      - name: Check Rust and packaging scripts
         if: runner.os == 'Linux'
-        run: cargo fmt --check
+        run: |
+          cargo fmt --check
+          shellcheck packaging/*.sh
+          cargo clippy --release --locked --all-targets -- -D warnings
 
       - name: Test
         run: cargo test --release --locked
@@ -128,6 +139,7 @@ jobs:
           }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'workflow_dispatch'
         with:
           path: |
             target/dist/*.zip
@@ -136,7 +148,7 @@ jobs:
           if-no-files-found: error
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: runner.os == 'Linux'
+        if: github.event_name == 'workflow_dispatch' && runner.os == 'Linux'
         with:
           path: target/dist/*.deb
           archive: false
