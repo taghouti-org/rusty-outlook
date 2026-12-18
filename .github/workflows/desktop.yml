@@ -67,6 +67,8 @@ jobs:
           tar -xzf target/dist/rusty-outlook-linux-x86_64.tar.gz -C target/check
           dpkg-deb -x target/dist/*.deb target/check
           cmp target/check/rusty-outlook target/check/usr/bin/rusty-outlook
+          cmp LICENSE target/check/LICENSE
+          cmp LICENSE target/check/usr/share/doc/rusty-outlook/copyright
           xvfb-run -a target/check/rusty-outlook --smoke-test
           xvfb-run -a target/check/rusty-outlook --web-smoke-test
 
@@ -77,6 +79,7 @@ jobs:
           bash packaging/macos.sh
           ditto -x -k target/dist/*.zip target/check
           codesign --verify --strict "target/check/Rusty Outlook.app"
+          cmp LICENSE "target/check/Rusty Outlook.app/Contents/Resources/LICENSE.txt"
           "target/check/Rusty Outlook.app/Contents/MacOS/rusty-outlook" --smoke-test
           "target/check/Rusty Outlook.app/Contents/MacOS/rusty-outlook" --web-smoke-test
 
@@ -87,8 +90,11 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path target/dist | Out-Null
           $archive = "target/dist/rusty-outlook-windows-x86_64.zip"
-          Compress-Archive -LiteralPath target/release/rusty-outlook.exe -DestinationPath $archive
+          Compress-Archive -LiteralPath 'target/release/rusty-outlook.exe', 'LICENSE' -DestinationPath $archive
           Expand-Archive -LiteralPath $archive -DestinationPath target/check
+          if ((Get-FileHash LICENSE).Hash -ne (Get-FileHash target/check/LICENSE).Hash) {
+            throw "License mismatch in the Windows package"
+          }
           & ./target/check/rusty-outlook.exe --smoke-test | Out-Host
           if ($LASTEXITCODE -ne 0) { exit 1 }
           & ./target/check/rusty-outlook.exe --web-smoke-test | Out-Host

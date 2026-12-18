@@ -10,6 +10,7 @@ test -n "$glibc"
 desktop-file-validate packaging/rusty-outlook.desktop
 mkdir -p target/dist "$root/DEBIAN"
 install -Dm755 "$bin" "$root/usr/bin/rusty-outlook"
+install -Dm644 LICENSE "$root/usr/share/doc/rusty-outlook/copyright"
 install -Dm644 packaging/rusty-outlook.desktop "$root/usr/share/applications/rusty-outlook.desktop"
 install -Dm644 assets/rusty-outlook.svg "$root/usr/share/icons/hicolor/scalable/apps/rusty-outlook.svg"
 
@@ -28,4 +29,4 @@ Description: Unofficial Outlook mail and calendar client
  Microsoft Graph client and offline demo mailbox.
 CONTROL
 dpkg-deb --build --root-owner-group "$root" "target/dist/rusty-outlook_${version}_${arch}.deb"
-tar -czf "target/dist/rusty-outlook-linux-$(uname -m).tar.gz" -C target/release rusty-outlook
+tar -czf "target/dist/rusty-outlook-linux-$(uname -m).tar.gz" LICENSE -C target/release rusty-outlook

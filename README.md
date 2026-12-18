@@ -115,3 +115,7 @@ Run `bash packaging/linux.sh` after a release build on Debian or Ubuntu with `de
 [Rusty Teams](https://github.com/danieldaeschle/rusty-teams) inspired the dedicated browser profile on Linux. Rusty Outlook keeps the mailbox in that window. It does not open a debugging port or inject scripts into Outlook. The built-in mode uses WebView2 on Windows, WKWebView on macOS and WebKitGTK on Linux. WebKitGTK sends a Chrome-compatible user agent to avoid Outlook's unsupported basic interface, so Microsoft may label it as Chrome on Linux.
 
 The optional native client uses egui in `src/app/`, authentication in `src/session.rs`, and [Microsoft Graph](https://learn.microsoft.com/en-us/graph/api/user-list-messages?view=graph-rest-1.0) requests in `src/graph.rs`. A worker handles network requests away from the UI thread. The Graph client and local demo use the same commands and results.
+
+## License
+
+Rusty Outlook is available under the [MIT License](LICENSE).

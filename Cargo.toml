@@ -3,6 +3,8 @@ name = "rusty-outlook"
 version = "0.2.0"
 edition = "2021"
 publish = false
+license = "MIT"
+repository = "https://github.com/Max-Gulda/rusty-outlook"
 description = "An unofficial Outlook desktop client for macOS, Linux and Windows"
 
 [dependencies]

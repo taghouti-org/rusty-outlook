@@ -7,6 +7,7 @@ version=$(cargo metadata --format-version 1 --no-deps --locked | jq -r '.package
 icons="target/RustyOutlook.iconset"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$icons" target/dist
 install -m 755 target/release/rusty-outlook "$app/Contents/MacOS/rusty-outlook"
+install -m 644 LICENSE "$app/Contents/Resources/LICENSE.txt"
 for size in 16 32 128 256 512; do
     hi=$((size * 2))
     sips -z "$size" "$size" assets/icon-1024.png --out "$icons/icon_${size}x${size}.png" >/dev/null
