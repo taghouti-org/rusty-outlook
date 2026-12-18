@@ -34,7 +34,7 @@ The built-in window is available on Linux through **Open in the built-in window*
 
 The startup preference in `startup.json` contains only the account type. The browser manages cookies, cache and sign-in state. The native mail client does not import browser cookies or tokens.
 
-Launch with `--accounts` to show the start screen, `--work` or `--personal` to open a particular account type, or `--native` to use Microsoft Graph. On Linux, `--calendar` and `--embedded` use the saved account type and default to work if none is saved.
+Launch with `--accounts` to show the start screen, `--work` or `--personal` to open a particular account type, or `--native` to use Microsoft Graph. On Linux, `--calendar` and `--embedded` use the saved account type and default to work if none is saved. Run `rusty-outlook --help` or `rusty-outlook --version` from a terminal without opening a mailbox.
 
 ## Try the native interface
 

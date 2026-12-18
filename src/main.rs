@@ -27,11 +27,37 @@ enum Launch {
 }
 
 fn main() -> anyhow::Result<()> {
-    let launch = match std::env::args_os()
-        .nth(1)
-        .as_deref()
-        .and_then(|s| s.to_str())
-    {
+    let mut args = std::env::args_os().skip(1);
+    let arg = args.next().map(|arg| arg.to_string_lossy().into_owned());
+    anyhow::ensure!(
+        args.next().is_none(),
+        "Use one launch option. Run rusty-outlook --help for usage."
+    );
+    let launch = match arg.as_deref() {
+        None => Launch::Normal,
+        Some("-h" | "--help") => {
+            println!(
+                "Rusty Outlook {}\n\nUsage: rusty-outlook [OPTION]\n",
+                env!("CARGO_PKG_VERSION")
+            );
+            println!("  --accounts    Choose an account type");
+            println!("  --work        Open work or school mail");
+            println!("  --personal    Open personal mail");
+            #[cfg(target_os = "linux")]
+            {
+                println!("  --calendar    Open the calendar for the saved account type");
+                println!("  --embedded    Open Outlook in the built-in window");
+            }
+            println!("  --native      Connect with Microsoft Graph");
+            println!("  --demo        Explore the offline demo mailbox");
+            println!("  -h, --help    Show this help");
+            println!("  -V, --version Show the installed version");
+            return Ok(());
+        }
+        Some("-V" | "--version") => {
+            println!("Rusty Outlook {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
         Some("--smoke-test") => Launch::SmokeTest,
         Some("--web-smoke-test") => Launch::WebSmokeTest,
         Some("--demo") => Launch::Demo,
@@ -43,7 +69,7 @@ fn main() -> anyhow::Result<()> {
         Some("--embedded") => Launch::Embedded,
         Some("--native") => Launch::Native,
         Some("--accounts") => Launch::Accounts,
-        _ => Launch::Normal,
+        _ => anyhow::bail!("Unknown launch option. Run rusty-outlook --help for usage."),
     };
     #[cfg(target_os = "linux")]
     return app::web::run(launch);
