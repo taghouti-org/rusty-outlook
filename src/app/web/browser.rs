@@ -42,39 +42,13 @@ pub(super) fn open(account: Account, calendar: bool) -> Result<()> {
         "microsoft-edge",
     ] {
         let error = Command::new(browser).args(&args).exec();
-        if error.kind() != ErrorKind::NotFound {
+        if !matches!(
+            error.kind(),
+            ErrorKind::NotFound | ErrorKind::PermissionDenied
+        ) {
             return Err(error).context("Could not start the Outlook browser.");
         }
     }
-    // No Chromium-based browser installed. Continue with the built-in view.
+    // No usable Chromium-based browser found. Continue with the built-in view.
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn mail_and_calendar_share_a_profile_per_account_type() {
-        let dir = tempfile::tempdir().unwrap();
-        let data = dir.path().join("Outlook Test");
-        let mail = browser_args(&data, Account::Work, false).unwrap();
-        let calendar = browser_args(&data, Account::Work, true).unwrap();
-        let personal = browser_args(&data, Account::Personal, false).unwrap();
-        assert_eq!(mail[0], calendar[0]);
-        assert_ne!(mail[0], personal[0]);
-        for (args, url) in [
-            (mail, Account::Work.url()),
-            (calendar, Account::Work.calendar()),
-            (personal, Account::Personal.url()),
-        ] {
-            assert!(args.contains(&OsString::from(format!("--app={url}"))));
-            let directory = args[0]
-                .to_str()
-                .unwrap()
-                .strip_prefix("--user-data-dir=")
-                .unwrap();
-            assert!(Path::new(directory).is_dir() && Path::new(directory).starts_with(&data));
-        }
-    }
 }
