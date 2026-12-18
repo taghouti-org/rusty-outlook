@@ -1,4 +1,4 @@
-use super::{icon, style::*, Editor, Outlook};
+use super::{icon, style::*, Editor, MailView, Outlook};
 use crate::mail::{addresses, size_label, Compose, Detail, Folder, Message};
 use crate::service::{Change, Request};
 use eframe::egui::*;
@@ -187,6 +187,28 @@ pub(super) fn web_link(ui: &mut Ui, link: Option<&str>) {
 }
 
 impl Outlook {
+    fn shows_message(&self, msg: &Message) -> bool {
+        let included = match self.mail_view {
+            MailView::All => true,
+            MailView::Unread => !msg.is_read,
+            MailView::Flagged => msg.flagged(),
+        };
+        included && msg.matches(&self.filter)
+    }
+
+    pub(super) fn clear_hidden_detail(&mut self) {
+        if let Some(detail) = &self.detail {
+            if !self
+                .messages
+                .items
+                .iter()
+                .any(|msg| msg.id == detail.id && self.shows_message(msg))
+            {
+                self.detail = None;
+            }
+        }
+    }
+
     pub(super) fn inbox(&mut self, ctx: &Context) {
         let compact = ctx.screen_rect().width() < SPLIT_WIDTH;
         if compact && self.detail.is_none() {
@@ -277,31 +299,19 @@ impl Outlook {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.;
                     ui.spacing_mut().button_padding = vec2(8., 4.);
-                    if ui
-                        .selectable_label(!self.unread && !self.flagged, "All")
-                        .clicked()
-                    {
-                        self.unread = false;
-                        self.flagged = false;
-                    }
-                    if ui.selectable_label(self.unread, "Unread").clicked() {
-                        self.unread = true;
-                        self.flagged = false;
-                    }
-                    if ui.selectable_label(self.flagged, "Flagged").clicked() {
-                        self.flagged = true;
-                        self.unread = false;
-                    }
+                    ui.selectable_value(&mut self.mail_view, MailView::All, "All");
+                    ui.selectable_value(&mut self.mail_view, MailView::Unread, "Unread");
+                    ui.selectable_value(&mut self.mail_view, MailView::Flagged, "Flagged");
                 });
             });
+        self.clear_hidden_detail();
         ui.spacing_mut().item_spacing.y = 0.;
         ui.separator();
         let scroll_id = (
             folder.id(),
             &self.messages.search,
             &self.filter,
-            self.unread,
-            self.flagged,
+            self.mail_view,
         );
         ScrollArea::vertical()
             .id_salt(scroll_id)
@@ -310,10 +320,7 @@ impl Outlook {
                 let mut shown = 0;
                 let mut open = None;
                 for msg in &self.messages.items {
-                    if (self.unread && msg.is_read)
-                        || (self.flagged && !msg.flagged())
-                        || !msg.matches(&self.filter)
-                    {
+                    if !self.shows_message(msg) {
                         continue;
                     }
                     shown += 1;

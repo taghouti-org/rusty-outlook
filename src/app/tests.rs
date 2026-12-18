@@ -95,6 +95,35 @@ fn permissions_guard_both_the_editor_and_the_service() {
 }
 
 #[test]
+fn filtering_out_a_message_also_clears_the_reply_target() {
+    let ctx = egui::Context::default();
+    let mut app = Outlook::new(&ctx, Launch::Demo);
+    finish(&mut app);
+    assert!(app.detail.is_some());
+    app.filter = "Lunch".into();
+    let _ = ctx.run(egui::RawInput::default(), |ctx| app.inbox(ctx));
+    let input = egui::RawInput {
+        events: vec![command(egui::Key::R)],
+        ..Default::default()
+    };
+    let _ = ctx.run(input, |ctx| app.shortcuts(ctx));
+    assert!(app.editor.is_none());
+    assert!(app.detail.is_none());
+}
+
+#[test]
+fn marking_a_message_read_in_unread_view_closes_it() {
+    let ctx = egui::Context::default();
+    let mut app = Outlook::new(&ctx, Launch::Demo);
+    finish(&mut app);
+    app.mail_view = MailView::Unread;
+    let id = app.detail.as_ref().unwrap().id.clone();
+    app.request(Request::Change(id, Change::Read(true)));
+    finish(&mut app);
+    assert!(app.detail.is_none());
+}
+
+#[test]
 fn mailbox_worker_opens_updates_and_clears_the_account() {
     let ctx = egui::Context::default();
     let mut app = Outlook::new(&ctx, Launch::Demo);

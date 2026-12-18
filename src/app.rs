@@ -29,6 +29,13 @@ enum Screen {
     Calendar,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum MailView {
+    All,
+    Unread,
+    Flagged,
+}
+
 enum Editor {
     Letter(Compose),
     Event(EventForm),
@@ -59,8 +66,7 @@ pub struct Outlook {
     messages: Messages,
     detail: Option<Detail>,
     filter: String,
-    unread: bool,
-    flagged: bool,
+    mail_view: MailView,
     paged: bool,
     last_sync: Instant,
     date: NaiveDate,
@@ -122,8 +128,7 @@ impl Outlook {
             messages: Messages::default(),
             detail: None,
             filter: String::new(),
-            unread: false,
-            flagged: false,
+            mail_view: MailView::All,
             paged: false,
             last_sync: Instant::now(),
             date: Local::now().date_naive(),
@@ -337,8 +342,7 @@ impl Outlook {
                         || page.folder != self.messages.folder
                         || self.messages.search != page.search
                     {
-                        self.unread = false;
-                        self.flagged = false;
+                        self.mail_view = MailView::All;
                         self.filter.clear();
                     }
                     let mut reload = None;
@@ -431,6 +435,7 @@ impl Outlook {
                 self.has_saved_login = has_saved_login;
             }
         }
+        self.clear_hidden_detail();
     }
 
     fn feedback(&mut self, ctx: &egui::Context) {

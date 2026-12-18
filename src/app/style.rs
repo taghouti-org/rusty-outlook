@@ -1,4 +1,4 @@
-use super::{icon, Outlook, Screen};
+use super::{icon, MailView, Outlook, Screen};
 use crate::mail::Folder;
 use crate::service::Request;
 use eframe::egui::*;
@@ -268,8 +268,7 @@ impl Outlook {
                             self.screen == Screen::Mail && self.messages.folder == folder;
                         if nav_button(ui, folder_icon(folder), folder.label(), selected, compact) {
                             self.filter.clear();
-                            self.unread = false;
-                            self.flagged = false;
+                            self.mail_view = MailView::All;
                             self.list(folder, String::new());
                         }
                     }
