@@ -1,46 +1,63 @@
-# The native mail and calendar client
-
-To try the native interface without a Microsoft account, choose **Explore demo mailbox**. The demo uses local sample data. To use Outlook on the web instead, go back to [Microsoft sign-in](../README.md#sign-in-and-use-outlook).
+# Using Rusty Outlook
 
 ## Connect a mailbox
 
-The native client uses a public Microsoft Entra application ID. If you have an approved desktop registration, start at step 4. Never enter a client secret. Enter your password only on Microsoft's sign-in page.
+Choose **Work or school** or **Personal**, then **Sign in with Microsoft**. Complete any password or multifactor prompts on your identity provider’s page. Rusty Outlook uses a Chromium-based browser with its own profile. You don't need a Microsoft application ID.
 
-1. In the [Microsoft Entra admin center](https://entra.microsoft.com/), go to **App registrations → New registration**. Select account types that include your mailbox. For both personal and work mailboxes, include personal Microsoft accounts and accounts in any organizational directory. Copy the **Application (client) ID** from Overview. [Microsoft registration guide](https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-register-app)
-2. Under **Authentication → Add a platform → Mobile and desktop applications**, add `http://localhost` as a redirect URI. Rusty Outlook uses a temporary local port and [authorization code flow with PKCE](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow). [Desktop app configuration](https://learn.microsoft.com/en-us/entra/identity-platform/scenario-desktop-app-configuration)
-3. Under **API permissions**, choose **Microsoft Graph → Delegated permissions** and configure the permissions for the features you want. Your organization may require administrator consent. [Graph permissions reference](https://learn.microsoft.com/en-us/graph/permissions-reference)
-4. In Rusty Outlook, open **Advanced · Connect with Microsoft Graph**, paste the application ID and choose access. For a single organization, enter the tenant ID or domain under **Sign-in options**. Leave it empty for the default `common` authority.
-5. Choose **Sign in with Microsoft**, finish in your browser and return to the app. If browser redirection is unavailable, you can enable **Allow public client flows** in Entra and choose [device code sign-in](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-device-code) in the app if your organization permits it.
-
-| Access | Delegated scopes |
-| --- | --- |
-| Read mail and download attachments (default) | `User.Read`, `Mail.Read`, `offline_access` |
-| Send and organize mail | `User.Read`, `Mail.ReadWrite`, `Mail.Send`, `offline_access` |
-| View and manage calendar events | Adds `Calendars.ReadWrite` to the chosen mail access |
+![Sign-in screen](accounts.png)
 
 ## Saved sign-in
 
-The Graph client renews the session while it is open. **Stay signed in** stores a refresh token in Windows Credential Manager, macOS Keychain or Linux Secret Service. If the keyring is unavailable, the app warns you and keeps the new session in memory.
+Select **Stay signed in on this device** to reuse the same profile when you restart or update the app. A normal update replaces the binary and leaves the profile in place. Sign-in prompts can still appear if a session expires, the profile is unavailable, or your organization requires reauthentication. If a browser session can’t survive a restart, the sign-in window stays minimized. With the option off, the profile is temporary.
 
-The app stores public configuration separately in `settings.json` in the user's configuration directory. Mail, event data and access tokens are kept in memory. **Sign out** closes this window’s session and removes the saved sign-in if it still belongs to this session. If automatic sign-in fails, use **Forget saved sign-in**. Browser cookies and previously granted Microsoft consent are managed separately.
+Click your account avatar to switch between connected accounts or add one. Each account has a separate browser profile, worker and mailbox. Finish an open editor before switching. To skip automatic sign-in, launch with `--accounts`. Select **Switch or add account** to open another saved profile.
 
-To prefill a client ID, set `RUSTY_OUTLOOK_CLIENT_ID` before launch. Distributors can set `RUSTY_OUTLOOK_DEFAULT_CLIENT_ID` at build time or as a GitHub Actions variable for manual builds. Only use a public ID you are authorized to distribute.
+**Sign out** and **Forget saved sign-in** remove the selected profile, including its local drafts, contacts, signature, Quick Steps, offline copy and AI access token. Save anything you want to keep first. Messages and meetings already saved to Microsoft stay there. Closing the app normally keeps remembered accounts.
 
 ## Mail and calendar
 
-- Browse Inbox, Drafts, Sent, Archive, Junk and Deleted. Opening a message preserves its read status. Use the toolbar to change read status, flag, archive, move to Deleted or return a message to Inbox.
-- Type to filter loaded messages. Press **Enter** or use the search button to search the current folder on the server. Select **Load more** for another page. Unread and Flagged apply to loaded messages.
-- Compose plain-text messages with To, Cc and Bcc. Separate addresses with commas or semicolons. Save a new message as a draft, reopen it to edit or send it, reply or forward. **Reply all** puts the other visible recipients in Cc so you can review or remove them before sending. A successful send means Microsoft accepted the request for delivery.
-- Attach files totaling up to **2.5 MB** to a new message. Editing a draft retains its existing attachments and saves its body as plain text. Choose an attachment in the reading pane to save it under an unused filename.
-- Browse the primary calendar one week at a time in your computer's local time zone. Select an event title for details. Create, reschedule or remove individual timed personal events. The app preserves existing event notes when editing. For meetings, recurring series, all-day events or other advanced edits, use **Open in Outlook** when available.
+### Find and organize mail
 
-The client supports one active mailbox on Microsoft's global Graph service. Live mail requires a network connection. The reading pane requests plain text and does not load external images. This version has no offline mailbox cache, rich-text editor or background sending after exit.
+- Use the left rail to switch between Mail and Calendar. The **Settings** gear controls the ribbon, appearance, English or Swedish, notifications, tray icon, meeting reminders and Undo send.
+- Choose **Focused** or **Other** when Outlook offers those tabs. The folder pane shows unread counts where available. Right-click a folder to change Favorites. Select **New folder** to create one.
+- Typing filters loaded messages. Press **Enter** or click the magnifying glass to search across folders. Use advanced search to combine criteria. **Load more** adds another page. Clear search to return to the folder. Sorting and filters generally apply to loaded rows. Rusty Outlook can also request a sort from Outlook when dates or sizes are missing.
+- Opening a conversation requests an immediate read update. In **Unread** it stays open until you move on. Right-click a row to mark it read or unread or change its flag. If Outlook cannot confirm a change, refresh before retrying.
+- Use checkboxes, Ctrl/Command-click or Shift-click to select conversations. The ribbon offers actions including archive, move, report, categorize, pin and snooze. Actions apply to conversations as grouped by Outlook. Bulk actions run in order and stop on the first failure. Earlier changes can already have taken effect.
+- **Quick Steps** combines mark read, flag and move. Use **Inbox rules** for server-side rules. **People** includes local contacts, recent correspondents and a link to Microsoft’s directory. **Microsoft To Do** and **Open shared mailbox** use Microsoft’s signed-in controls. Shared mailboxes require a work or school account with permission.
+- The native reader displays formatted text, links and available inline images. Expand a thread to load earlier messages. **Original message** shows Outlook’s HTML rendering in a read-only panel. Remote content follows Outlook’s settings. Select an attachment to save it under an unused name.
+- While idle, the app checks the first page of the active folder every three seconds. Search, paging and Microsoft editors can pause these updates. **Refresh** spins while checking for updates and shows a checkmark on success. Desktop notifications and tray availability depend on your operating system.
 
-## If something changes while you edit
+### Compose and send
 
-- **Draft or event changed.** The app checks the original version before saving edits or deleting an event. If Microsoft reports a conflict, keep the editor open while you copy your changes. Then discard the local edit, refresh, and reopen the item to merge your changes.
-- **Send status uncertain.** Check Sent and Drafts before trying again. A connection can drop after Microsoft accepts a request.
-- **Keyring unavailable.** Unlock the system keyring and try again. A warning about an older saved sign-in means you can remove it with **Forget saved sign-in** in the advanced setup.
+- Select **New mail**, **Reply**, **Reply all** or **Forward**. Use **Cc** or **Bcc** beside the To field to add copies. Attach or drop files up to 25 MB in total. Outlook or your organization may impose a lower limit.
+- Type part of a name or email address in **To**, **Cc**, **Bcc** or **Invite**. Saved contacts and addresses from the loaded message list appear first. After two characters and a short pause, Rusty Outlook asks your signed-in Outlook account for matching people. **↑** and **↓** move through the list. Click a match or press **Enter** or **Tab** to insert it. **Esc** dismisses the list. Commas and semicolons separate recipients.
+- **Signature** previews your default for new mail in Outlook on the web. A remembered account restores the last preview from this device, including formatting, links and available inline images. Temporary accounts keep the preview in memory for the session.
+- Rusty Outlook checks for changes in the background after sign-in and every 15 minutes while running. If a check fails, the last preview stays visible. Choose **Signature → Refresh from Outlook** to check immediately. Outlook applies the actual signature when preparing the draft, including the default for replies and forwards. Check it during review.
+- To use a local text signature, open **Signature → Signature settings** and enter one. Choose **Insert local signature** or enable automatic insertion for new messages. Check the final signature during review, especially for images and links.
+- Remembered accounts autosave unsent messages and attached files on your device. **More options → Save locally** closes the editor. Open **Local drafts** to resume. **Discard** removes the local draft. Use **Save draft** on new mail or edit an existing Outlook draft to work in Microsoft’s editor.
+- **Review and send** prepares the message in Outlook, including attachments and any read receipt request. Check the recipients, subject, text and filenames before choosing **Send**. The Undo send countdown delays submission for ten seconds by default. After submission, check Sent and Drafts if delivery is uncertain. Cancelling review leaves the native editor open and Outlook may retain a draft.
+- If recipients or fields cannot be verified, the Outlook editor opens inside the app. Check the draft, fill in anything missing and finish there. **Back to Rusty Outlook** keeps your native copy. Choose **Done in Outlook** only when finished. Check Sent and Drafts before retrying.
+- **Schedule send** opens Outlook’s scheduling controls. Confirm the date and time there. Scheduling and sending directly in Microsoft’s editor use its own controls and timing.
+
+### Calendar
+
+- Select the calendar icon or start with `--calendar`. Choose **Day**, **Week**, **Month** or **Agenda**. In narrow windows Agenda opens first. Month loads extra weeks in the background. Select **Today** to return to the current date.
+- Choose **New event** or double-click a time slot. Enter attendees, Teams meeting and recurrence options as needed. Use **Scheduling Assistant** for availability. Drag an appointment to propose a move.
+- **Review in Outlook** opens the signed-in event editor inside Rusty Outlook. Compare the proposal with the editor, especially times, attendees and recurrence. Fill in any missing fields and save or send in Outlook. Select **Done in Outlook** after saving. **Back to Rusty Outlook** returns without confirming the proposal.
+- Open an appointment or invitation to respond, edit or remove it. Confirm the operation and any series scope in Microsoft’s controls. **Shared calendars** uses your account’s existing permissions.
+- Calendar loads in a separate hidden tab alongside Mail. Switching back shows cached events while checking for changes. If a load fails, **Refresh** can reopen Calendar without restarting Mail. The reader recognizes English and Swedish event labels. For best results, start the week on Monday and use the same time zone on your device and in Outlook. Reminders use timed events the app can read while running.
+
+### Availability and local data
+
+Rusty Outlook reads the controls that Microsoft renders. Account permissions, language, layout and service changes can affect results. Some actions open Microsoft’s own controls inside the app. If a control is unavailable, **Open Outlook** in Mail opens the dedicated browser window. Close it and use **Refresh** to return.
+
+**Keep a copy for offline reading** in Settings saves up to 200 recent message previews, text from messages opened while enabled, and eight weeks of calendar data for a remembered account. The copy omits attachment contents, inline images and Bcc fields, and skips Drafts, Junk and Deleted folder lists. Select **Work offline** from sign-in or launch with `--offline`. The copy is read-only, can be out of date, and is deleted when you switch the setting off.
+
+Per-account files live under `rusty/` in each private browser profile. These include the Outlook signature preview (`signature.json`), local drafts with their attachments, contacts, preferences specific to that account, and any enabled offline copy or MCP token. Rusty Outlook does not encrypt these files. The browser also manages its own cache and session data. Use a protected device and backups.
+
+**Settings → MCP** optionally grants local AI clients read access to mail and calendar data. [Connect a client or revoke access](mcp.md). MCP is off by default.
+
+**Explore demo mailbox** uses sample data. Nothing is sent and the demo resets when you leave. Files you explicitly save stay on disk.
 
 ## Keyboard shortcuts
 
@@ -48,9 +65,10 @@ Use Command on macOS and Ctrl on Windows and Linux.
 
 | Shortcut | Action |
 | --- | --- |
+| Ctrl/Command + F | Focus search, then press Enter to search across folders |
+| Ctrl/Command + A | Select visible messages when no text field has focus |
+| F5 | Refresh the folder or calendar |
+| Esc | Clear a selection or search, return to the list or ask to discard an edit |
 | Ctrl/Command + N | Start a new message or calendar event |
-| Ctrl/Command + F | Focus the mail filter |
-| Ctrl/Command + R | Reply to the open message |
-| Ctrl/Command + S | Save a new message as a draft, update a draft or save an event |
-| F5 | Refresh the current folder or week |
-| Esc | Clear a search, return to the message list or ask to discard edits |
+| Ctrl/Command + R | Reply to the selected message |
+| Ctrl/Command + S | Save a supported draft or review an event |

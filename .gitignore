@@ -1,1 +1,21 @@
 /target/
+
+# Local mailbox data and exported messages
+sign-in/
+drafts/
+account.json
+mcp.json
+offline.json
+personal.json
+signature.json
+/settings.json
+/preferences.json
+*.eml
+*.msg
+*.pst
+*.ost
+*.mbox
+*.log
+.env
+.env.*
+!.env.example

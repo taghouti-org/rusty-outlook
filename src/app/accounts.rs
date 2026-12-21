@@ -1,0 +1,163 @@
+use super::{style::*, Launch, Outlook, Screen, Settings, Start};
+use eframe::egui;
+
+pub struct Desktop {
+    active: Outlook,
+    others: Vec<Outlook>,
+    saved: Vec<Settings>,
+    tray: super::desktop::Tray,
+}
+
+impl Desktop {
+    pub fn new(ctx: &egui::Context, launch: Launch) -> Self {
+        Self {
+            active: Outlook::new(ctx, launch),
+            others: Vec::new(),
+            saved: Vec::new(),
+            tray: Default::default(),
+        }
+    }
+
+    fn switch(&mut self, ctx: &egui::Context, mut next: Outlook) {
+        self.active.show_accounts = false;
+        next.prefs = self.active.prefs;
+        std::mem::swap(&mut self.active, &mut next);
+        if next.screen != Screen::Welcome || next.worker.is_some() {
+            self.others.push(next);
+        }
+        // Never reuse an account's search box, undo history, scroll positions or popups.
+        ctx.memory_mut(|m| {
+            m.data.clear();
+            m.close_popup();
+            if let Some(id) = m.focused() {
+                m.surrender_focus(id);
+            }
+        });
+        ctx.request_repaint();
+    }
+
+    fn accounts(&mut self, ctx: &egui::Context) {
+        let mut switch = None;
+        let mut open = None;
+        let mut offline = false;
+        let mut close = false;
+        let response = egui::Modal::new(egui::Id::new("accounts")).show(ctx, |ui| {
+            ui.set_width(380.);
+            ui.label(title(t("Accounts")));
+            if !self.active.account.is_empty() {
+                ui.label(muted(&self.active.account));
+            }
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .max_height(280.)
+                .show(ui, |ui| {
+                    for (i, app) in self.others.iter().enumerate() {
+                        let name = if app.account.is_empty() {
+                            t("Signing in…")
+                        } else {
+                            &app.account
+                        };
+                        ui.horizontal(|ui| {
+                            if ui.button(name).clicked() {
+                                switch = Some(i);
+                            }
+                            if app.mcp.is_some() {
+                                ui.label(label("MCP"))
+                                    .on_hover_text(t("Local MCP access is on"));
+                            }
+                        });
+                    }
+                    for account in &self.saved {
+                        if self.others.iter().chain([&self.active]).any(|app| {
+                            app.screen != Screen::Welcome && app.settings.same_profile(account)
+                        }) {
+                            continue;
+                        }
+                        let name = if account.name.is_empty() {
+                            t("Saved account")
+                        } else {
+                            &account.name
+                        };
+                        ui.horizontal(|ui| {
+                            if ui.button(name).clicked() {
+                                open = Some(account.clone());
+                            }
+                            if crate::offline::Snapshot::path(account).is_some_and(|p| p.is_file())
+                                && ui.button(t("Work offline")).clicked()
+                            {
+                                open = Some(account.clone());
+                                offline = true;
+                            }
+                        });
+                    }
+                });
+            ui.horizontal(|ui| {
+                if ui.add(primary(t("Add account"))).clicked() {
+                    open = Some(Settings::new_account());
+                }
+                close = ui.button(t("Cancel")).clicked();
+            });
+        });
+        if let Some(i) = switch {
+            let next = self.others.remove(i);
+            self.switch(ctx, next);
+        } else if let Some(settings) = open {
+            let restore = settings.remember;
+            let mut next = Outlook::signed_out(settings);
+            if offline {
+                next.work_offline();
+            } else if restore {
+                next.connect(ctx, Start::Restore);
+            }
+            self.switch(ctx, next);
+        } else if close || response.should_close() {
+            self.active.show_accounts = false;
+        }
+    }
+}
+
+impl eframe::App for Desktop {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        for app in &mut self.others {
+            app.prefs = self.active.prefs;
+            app.poll();
+            app.check_reminders(ctx);
+        }
+        let menu = self.active.show_accounts;
+        self.active.update(ctx, frame);
+        self.active.check_reminders(ctx);
+        self.tray.update(ctx, &mut self.active);
+        if self.active.show_accounts {
+            if !menu {
+                self.saved = Settings::saved_accounts();
+            }
+            self.accounts(ctx);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::tests::finish;
+
+    #[test]
+    fn switching_accounts_keeps_workers_and_views_independent() {
+        let ctx = egui::Context::default();
+        let mut desktop = Desktop::new(&ctx, Launch::Demo);
+        finish(&mut desktop.active);
+        desktop.active.filter = "first mailbox only".to_owned();
+        let mut next = Outlook::new(&ctx, Launch::Demo);
+        finish(&mut next);
+        next.filter = "second".to_owned();
+        desktop.switch(&ctx, next);
+        assert_eq!(desktop.active.filter, "second");
+        assert_eq!(desktop.others.len(), 1);
+        let back = desktop.others.remove(0);
+        desktop.switch(&ctx, back);
+        assert_eq!(desktop.active.filter, "first mailbox only");
+        desktop.active.refresh();
+        finish(&mut desktop.active);
+        assert!(desktop.others[0].worker.is_some());
+    }
+}

@@ -1,0 +1,66 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Compose test</title>
+<button id="O365_MeFlexPane_ButtonID" title="Demo"></button>
+<main data-app-section="MessageList"><div role="option" data-convid="snoozed">Meeting</div></main>
+<button id="new" aria-label="Nytt e-postmeddelande (Ctrl+N)">Nytt</button>
+<section role="dialog" hidden>
+    <div><button id="submit" disabled aria-label="Skicka (Ctrl+Retur)">Skicka</button></div>
+    <div role="group" aria-labelledby="to-label">
+        <span id="to-label">Till</span>
+        <div role="combobox" contenteditable="true" style="min-height:20px"></div>
+    </div>
+    <button onclick="document.querySelector('[aria-label=Kopia]').hidden=false">Kopia</button>
+    <div hidden aria-label="Kopia" role="group"><input type="email" multiple aria-label="Kopia"></div>
+    <input aria-label="Lägg till ett ämne">
+    <div contenteditable="true" role="textbox" aria-label="Meddelandetext, tryck på Alt+F10"><p><br></p></div>
+</section>
+<div role="listbox"><button role="option">Pat Unrelated - unrelated@example.org</button></div>
+<div id="people" role="listbox" hidden>
+    <button role="option" aria-label="Pat Other - other@example.org">Pat Other<br>other@example.org</button>
+    <button role="option" aria-label="Pat Example - pat@example.org">Pat Example<br>pat@example.org</button>
+    <button role="option" aria-label="Pat Ambiguous - hidden@example.org">Pat Ambiguous<br>different@example.org</button>
+</div>
+<script>
+    const editor = document.querySelector("section");
+    const to = document.querySelector('[role=combobox]');
+    const body = document.querySelector('[role=textbox]');
+    const submit = document.querySelector("#submit");
+    function create() {
+        editor.hidden = false;
+        setTimeout(() => {
+            body.insertAdjacentHTML("beforeend",'<div id="Signature"><strong>Ada Example</strong><br><a href="https://example.org">Example Studio</a></div>');
+        }, 330);
+    }
+    document.getElementById("new").onclick = create;
+    const people = document.querySelector("#people");
+    to.oninput = () => {
+        to.setAttribute("aria-controls","people");
+        people.hidden = window.unresolved || !to.innerText.trim();
+    };
+    for (const option of people.children) {
+        option.onclick = () => {
+            const chip = document.createElement("span");
+            chip.contentEditable = "false";
+            chip.ariaLabel = option.innerText.split("\n").pop();
+            chip.textContent = option.innerText.split("\n")[0];
+            to.replaceChildren("\u200b", chip, "\u200b");
+            people.hidden = true;
+            submit.disabled = false;
+        };
+    }
+    to.onkeydown = event => {
+        if (event.key !== ";") return;
+        event.preventDefault();
+        if (!window.unresolved) return;
+        const value = to.innerText.trim();
+        to.replaceChildren();
+        const chip = document.createElement('span');
+        chip.role = 'listitem';
+        chip.innerText = 'Pat Example';
+        if (!window.unresolved) chip.setAttribute("data-address",value);
+        to.before(chip);
+        submit.disabled=false;
+    };
+    submit.onclick = () => { document.title = "submitted"; editor.remove(); };
+</script>

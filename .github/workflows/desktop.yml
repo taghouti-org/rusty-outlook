@@ -6,11 +6,6 @@ on:
       - '**/*.md'
       - 'docs/**'
   workflow_dispatch:
-    inputs:
-      check_sign_in:
-        description: Check Microsoft's public sign-in pages without entering credentials
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -20,8 +15,6 @@ jobs:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
-    env:
-      RUSTY_OUTLOOK_DEFAULT_CLIENT_ID: ${{ github.event_name == 'workflow_dispatch' && vars.RUSTY_OUTLOOK_DEFAULT_CLIENT_ID || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -44,10 +37,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config libdbus-1-dev libx11-dev libxi-dev \
+            build-essential pkg-config libx11-dev libxi-dev \
             libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libgl1-mesa-dev \
-            libgl1-mesa-dri libgtk-3-dev libwebkit2gtk-4.1-dev adwaita-icon-theme \
-            xvfb xauth desktop-file-utils jq shellcheck
+            libgl1-mesa-dri xvfb xauth dbus-daemon desktop-file-utils jq shellcheck
 
       - name: Use stable Rust
         run: rustup default stable
@@ -61,10 +53,6 @@ jobs:
 
       - name: Test
         run: cargo test --release --locked
-
-      - name: Test WebKit pop-up windows
-        if: runner.os == 'Linux'
-        run: xvfb-run -a cargo test --release --locked link_opens_a_related_window -- --ignored
 
       - name: Build
         run: cargo build --release --locked
@@ -81,7 +69,7 @@ jobs:
           cmp LICENSE target/check/LICENSE
           cmp LICENSE target/check/usr/share/doc/rusty-outlook/copyright
           xvfb-run -a target/check/rusty-outlook --smoke-test
-          xvfb-run -a target/check/rusty-outlook --web-smoke-test
+          xvfb-run -a dbus-run-session -- cargo test --release --locked -- --ignored
 
       - name: Package and launch Mac app
         if: runner.os == 'macOS'
@@ -92,7 +80,6 @@ jobs:
           codesign --verify --strict "target/check/Rusty Outlook.app"
           cmp LICENSE "target/check/Rusty Outlook.app/Contents/Resources/LICENSE.txt"
           "target/check/Rusty Outlook.app/Contents/MacOS/rusty-outlook" --smoke-test
-          "target/check/Rusty Outlook.app/Contents/MacOS/rusty-outlook" --web-smoke-test
 
       - name: Package and launch Windows app
         if: runner.os == 'Windows'
@@ -107,36 +94,7 @@ jobs:
             throw "License mismatch in the Windows package"
           }
           & ./target/check/rusty-outlook.exe --smoke-test | Out-Host
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          & ./target/check/rusty-outlook.exe --web-smoke-test | Out-Host
           exit $LASTEXITCODE
-
-      - name: Check Microsoft sign-in for mail and calendar
-        if: inputs.check_sign_in && runner.os != 'Windows'
-        timeout-minutes: 5
-        shell: bash
-        run: |
-          if [[ "$RUNNER_OS" == 'Linux' ]]; then
-            app=(xvfb-run -a target/check/rusty-outlook)
-          else
-            app=("target/check/Rusty Outlook.app/Contents/MacOS/rusty-outlook")
-          fi
-          for site in work personal work-calendar personal-calendar; do
-            echo "Checking $site sign-in"
-            RUSTY_OUTLOOK_SMOKE_SITE=$site "${app[@]}" --web-smoke-test
-          done
-
-      - name: Check Microsoft sign-in for mail and calendar on Windows
-        if: inputs.check_sign_in && runner.os == 'Windows'
-        timeout-minutes: 5
-        shell: pwsh
-        run: |
-          foreach ($site in @('work', 'personal', 'work-calendar', 'personal-calendar')) {
-            Write-Output "Checking $site sign-in"
-            $env:RUSTY_OUTLOOK_SMOKE_SITE = $site
-            & ./target/check/rusty-outlook.exe --web-smoke-test | Out-Host
-            if ($LASTEXITCODE -ne 0) { exit 1 }
-          }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'workflow_dispatch'

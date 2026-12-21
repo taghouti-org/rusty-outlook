@@ -1,0 +1,313 @@
+use super::{style::t, Folder, Messages, Outlook, Request, Screen};
+use crate::calendar::{monday, Appointment};
+use chrono::{DateTime, Local};
+use eframe::egui::{Context, ViewportCommand};
+use std::collections::HashSet;
+use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
+use tray_icon::{
+    menu::{Menu, MenuEvent, MenuItem},
+    Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
+};
+
+#[derive(Default)]
+pub(super) struct Reminders {
+    last_check: Option<Instant>,
+    shown: HashSet<(String, DateTime<Local>)>,
+}
+
+impl Reminders {
+    fn due(
+        &mut self,
+        now: DateTime<Local>,
+        lead: u32,
+        events: &[Appointment],
+    ) -> Option<DateTime<Local>> {
+        self.shown.retain(|(_, at)| *at > now);
+        let event = events
+            .iter()
+            .filter(|e| {
+                !e.all_day
+                    && e.start > now
+                    && e.start <= now + chrono::Duration::minutes(lead.min(60).into())
+            })
+            .filter(|e| !self.shown.contains(&(e.id.clone(), e.start)))
+            .min_by_key(|e| e.start)?;
+        self.shown.insert((event.id.clone(), event.start));
+        Some(event.start)
+    }
+}
+
+impl Outlook {
+    fn alert(&mut self, message: String) {
+        self.tell(message.clone());
+        if !self.demo && !self.smoke_test && !cfg!(test) {
+            // Keep names, addresses, subjects and meeting details off the lock screen.
+            std::thread::spawn(move || {
+                let _ = notify_rust::Notification::new()
+                    .summary("Rusty Outlook")
+                    .body(&message)
+                    .show();
+            });
+        }
+    }
+
+    pub(super) fn check_reminders(&mut self, ctx: &Context) {
+        if self.demo
+            || self.smoke_test
+            || self.screen == Screen::Welcome
+            || self.prefs.reminder == 0
+        {
+            return;
+        }
+        let now = Local::now();
+        let week = monday(now.date_naive());
+        if let Some(at) = self.reminders.due(
+            now,
+            self.prefs.reminder,
+            self.calendar.weeks.get(&week).map_or(&[], Vec::as_slice),
+        ) {
+            self.alert(format!("{} {}", t("Meeting at"), at.format("%H:%M")));
+        }
+        if self.screen == Screen::Mail
+            && self.editor.is_none()
+            && self.busy.is_none()
+            && self.panel.is_none()
+            && !self.outlook_window
+            && self.calendar.loading.is_none()
+            && self.last_sync.elapsed() >= Duration::from_secs(8)
+            && self
+                .reminders
+                .last_check
+                .is_none_or(|t| t.elapsed() >= Duration::from_secs(120))
+        {
+            self.reminders.last_check = Some(Instant::now());
+            self.prefetch_week(week);
+        }
+        ctx.request_repaint_after(Duration::from_secs(10));
+    }
+
+    pub(super) fn update_mail(&mut self, mut page: Messages, arrived: bool) {
+        if self.paged
+            || !self.messages.query.is_empty()
+            || self.messages.tab != page.tab
+            || self.messages.folder != page.folder
+            || self.screen == Screen::Welcome
+        {
+            return;
+        }
+        // Keep the open conversation and checked rows when Outlook virtualizes them off the page.
+        for row in &self.messages.items {
+            if (self.detail.as_ref().is_some_and(|d| d.id == row.id)
+                || self.commands.selected.contains(&row.id))
+                && !page.items.iter().any(|m| m.id == row.id)
+            {
+                page.items.push(row.clone());
+            }
+        }
+        self.messages = page;
+        if arrived && self.prefs.notifications {
+            self.alert(t("New mail in your inbox").into());
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Tray {
+    icon: Option<TrayIcon>,
+    commands: Option<mpsc::Receiver<String>>,
+    language: Option<bool>,
+    unread: Option<usize>,
+}
+
+fn focus(ctx: &Context) {
+    ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+    ctx.send_viewport_cmd(ViewportCommand::Focus);
+}
+
+impl Tray {
+    fn create(ctx: &Context) -> anyhow::Result<(TrayIcon, mpsc::Receiver<String>)> {
+        let menu = Menu::new();
+        for (id, name) in [
+            ("show", "Open Rusty Outlook"),
+            ("mail", "Mail"),
+            ("calendar", "Calendar"),
+            ("quit", "Quit"),
+        ] {
+            menu.append(&MenuItem::with_id(id, t(name), true, None))?;
+        }
+        let image = image::load_from_memory(crate::ICON_PNG)?
+            .thumbnail(32, 32)
+            .to_rgba8();
+        let (width, height) = image.dimensions();
+        let icon = TrayIconBuilder::new()
+            .with_tooltip("Rusty Outlook")
+            .with_menu_on_left_click(false)
+            .with_menu(Box::new(menu))
+            .with_icon(Icon::from_rgba(image.into_raw(), width, height)?)
+            .build()?;
+        let (sender, commands) = mpsc::channel();
+        let wake = ctx.clone();
+        MenuEvent::set_event_handler(Some(Arc::new(move |event| {
+            let _ = sender.send(event.id.0);
+            wake.request_repaint();
+        })));
+        let wake = ctx.clone();
+        TrayIconEvent::set_event_handler(Some(move |event| {
+            if matches!(
+                event,
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                }
+            ) {
+                focus(&wake);
+                wake.request_repaint();
+            }
+        }));
+        Ok((icon, commands))
+    }
+
+    pub(super) fn update(&mut self, ctx: &Context, app: &mut Outlook) {
+        if !app.prefs.tray || app.demo || app.smoke_test || app.screen == Screen::Welcome {
+            if self.language.is_some() {
+                *self = Self::default();
+            }
+            return;
+        }
+        if self.language != Some(app.prefs.swedish) {
+            self.language = Some(app.prefs.swedish);
+            self.icon = None;
+            self.unread = None;
+            match Self::create(ctx) {
+                Ok((icon, commands)) => {
+                    self.icon = Some(icon);
+                    self.commands = Some(commands);
+                }
+                Err(_) => app.tell(t("The system tray is unavailable.")),
+            }
+        }
+        if let Some(icon) = &self.icon {
+            let unread = app
+                .messages
+                .folders
+                .iter()
+                .find(|f| f.folder == Folder::Inbox)
+                .and_then(|f| f.unread);
+            if unread != self.unread {
+                self.unread = unread;
+                let tip = unread.map_or_else(
+                    || "Rusty Outlook".into(),
+                    |n| format!("Rusty Outlook · {n} {}", t("unread")),
+                );
+                let _ = icon.set_tooltip(Some(tip));
+            }
+        }
+        if let Some(commands) = &self.commands {
+            for id in commands.try_iter() {
+                focus(ctx);
+                if id == "quit" {
+                    ctx.send_viewport_cmd(ViewportCommand::Close);
+                } else if app.busy.is_none()
+                    && app.editor.is_none()
+                    && app.panel.is_none()
+                    && app.confirm.is_none()
+                    && !app.outlook_window
+                    && !app.show_accounts
+                    && !app.show_preferences
+                {
+                    match id.as_str() {
+                        "mail" => app.list(Folder::Inbox),
+                        "calendar" => app.request(Request::Week(Local::now().date_naive())),
+                        _ => (),
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::tests::finish;
+    use crate::Launch;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires an isolated session bus"]
+    fn tray_registers_and_follows_settings() {
+        let ctx = Context::default();
+        let mut app = Outlook::new(&ctx, Launch::Demo);
+        finish(&mut app);
+        let mut tray = Tray::default();
+        tray.update(&ctx, &mut app);
+        assert!(tray.icon.is_none());
+        app.demo = false;
+        tray.update(&ctx, &mut app);
+        assert!(tray.icon.is_some());
+        app.prefs.swedish = true;
+        tray.update(&ctx, &mut app);
+        assert!(tray.icon.is_some());
+        assert_eq!(tray.language, Some(true));
+        app.prefs.tray = false;
+        tray.update(&ctx, &mut app);
+        assert!(tray.icon.is_none());
+    }
+
+    #[test]
+    fn idle_update_preserves_view_and_skips_stale_mail() {
+        let ctx = Context::default();
+        let mut app = Outlook::new(&ctx, Launch::Demo);
+        finish(&mut app);
+        let id = app.detail.as_ref().unwrap().id.clone();
+        app.screen = Screen::Calendar;
+        let mut page = app.messages.clone();
+        page.items.retain(|m| m.id != id);
+        app.update_mail(page.clone(), true);
+        assert!(app.screen == Screen::Calendar);
+        assert!(app.messages.items.iter().any(|m| m.id == id));
+        assert!(app.notice.is_some());
+        page.folder = Folder::Trash;
+        app.update_mail(page, false);
+        assert_eq!(app.messages.folder, Folder::Inbox);
+    }
+
+    #[test]
+    fn reminders_observe_lead_time_and_fire_once_per_occurrence() {
+        let now = Local::now();
+        let mut alerts = Reminders::default();
+        let super::super::Reply::Week(_, mut events) = crate::demo::Demo::new()
+            .perform(Request::Week(now.date_naive()))
+            .unwrap()
+        else {
+            panic!()
+        };
+        let mut event = events.pop().unwrap();
+        event.all_day = false;
+        event.start = now + chrono::Duration::minutes(15);
+        assert_eq!(alerts.due(now, 0, std::slice::from_ref(&event)), None);
+        assert_eq!(
+            alerts.due(now, 15, std::slice::from_ref(&event)),
+            Some(event.start)
+        );
+        assert_eq!(alerts.due(now, 15, std::slice::from_ref(&event)), None);
+        event.start += chrono::Duration::minutes(2);
+        assert_eq!(alerts.due(now, 15, std::slice::from_ref(&event)), None);
+        assert_eq!(
+            alerts.due(now, 30, std::slice::from_ref(&event)),
+            Some(event.start)
+        );
+        let mut other = event.clone();
+        event.start = now + chrono::Duration::minutes(8);
+        other.start = now + chrono::Duration::minutes(12);
+        let both = [other.clone(), event.clone()];
+        assert_eq!(alerts.due(now, 15, &both), Some(event.start));
+        assert_eq!(alerts.due(now, 15, &both), Some(other.start));
+        assert_eq!(alerts.due(now, 15, &both), None);
+        event.all_day = true;
+        event.start = now + chrono::Duration::minutes(5);
+        assert_eq!(alerts.due(now, 15, &[event]), None);
+    }
+}

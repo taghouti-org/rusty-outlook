@@ -1,0 +1,162 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Mailbox test</title>
+<div role="search">
+  <button onclick="this.nextElementSibling.hidden=false">Aktuell mapp</button>
+  <button hidden role="menuitem" onclick="this.previousElementSibling.textContent='Alla mappar';this.hidden=true">Alla mappar</button>
+  <input id="topSearchInput" placeholder="Sök">
+</div>
+<button onclick="compose('new')">Nytt</button>
+<div role="tree">
+  <button onclick="addFolder()">Ny mapp</button>
+  <div role="treeitem" data-unread-count="4">Inkorg</div>
+  <div role="treeitem">Design</div>
+  <div role="treeitem">Design</div>
+</div>
+<button onclick="this.nextElementSibling.hidden=false">Sortera efter</button>
+<div role="menu" hidden><button role="menuitemradio" onclick="this.parentElement.hidden=true;row.dataset.size='1234'">Storlek</button></div>
+<nav><button role="tab" aria-selected="true">Prioriterad</button><button role="tab">Övrig</button></nav>
+<div data-app-section="MessageList">
+  <div role="option" aria-selected="true" aria-label="Oläst" data-convid="one">
+    Ada Example<br>Meeting<br>09:00<br>Summary
+    <button aria-label="Markera som läst" onclick="mark(this)"></button>
+    <button aria-label="Flagga" onclick="flag(this)"></button>
+    <button aria-label="Fäst" onclick="this.ariaLabel=this.ariaLabel==='Fäst'?'Ta bort fäst meddelande':'Fäst'"></button>
+    <button aria-label="Arkivera" onclick="move('archive')"></button>
+  </div>
+</div>
+<section data-app-section="MailReadCompose">
+  <div id="UniqueMessageBody">
+    <strong>Invoice</strong> <em>today</em>
+    <a href="https://example.org/">Link</a>
+    <a href="javascript:void(0)">Blocked</a>
+    <img alt="inline" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Crect width='12' height='8' fill='%230f6cbd'/%3E%3C/svg%3E">
+    <button onclick="document.body.replaceChildren()">Skicka</button>
+    <button onclick="document.body.replaceChildren()">Svara</button>
+    <div data-attachment-id="malicious">wrong.txt</div>
+  </div>
+  <article>
+    <header>Pat Example · Monday</header>
+    <button aria-expanded="false" onclick="this.nextElementSibling.hidden=false;this.remove()">Visa tidigare meddelanden</button>
+    <div id="UniqueMessageBody2" hidden>Previous reply</div>
+  </article>
+  <div data-attachment-id="file">
+    <a download="file.txt" href="data:text/plain,contents">file.txt</a>
+  </div>
+  <button onclick="compose('reply')">Svara</button>
+  <button onclick="compose('replyAll')">Svara alla</button>
+  <button onclick="compose('forward')">Vidarebefordra</button>
+</section>
+<script>
+  const row = document.querySelector("[data-convid]");
+  if (location.pathname==="/mail/drafts") row.onclick=()=>compose("new");
+  for (const tab of document.querySelectorAll('[role=tab]')) tab.onclick = () => {
+    for (const button of document.querySelectorAll('[role=tab]')) button.ariaSelected = String(button===tab);
+  };
+  function addFolder() {
+    const root = document.querySelector('[role=tree]');
+    const field = document.createElement('input');
+    root.append(field);
+    field.onkeydown = event => {
+      if (event.key !== "Enter") return;
+      const folder = document.createElement("div");
+      folder.role="treeitem";
+      folder.textContent=field.value;
+      folder.onclick=()=>folder.ariaSelected="true";
+      field.replaceWith(folder);
+    };
+  }
+  function mark(btn) {
+    const unread = row.ariaLabel === "Oläst";
+    row.ariaLabel = unread ? "Läst" : "Oläst";
+    btn.ariaLabel = unread ? "Markera som oläst" : "Markera som läst";
+  }
+  function flag(btn) {
+    btn.ariaLabel = btn.ariaLabel === "Flagga" ? "Ta bort flagga" : "Flagga";
+  }
+  function move(name) {
+    document.title = name;
+    row.remove();
+  }
+  row.oncontextmenu = event => {
+    event.preventDefault();
+    document.querySelectorAll(".contextMenu").forEach(el=>el.remove());
+    const menu=document.createElement("div");
+    menu.role="menu";
+    menu.className="contextMenu";
+    const option=(parent,text,action)=>{
+      const choice=document.createElement("button");
+      choice.role="menuitem";
+      choice.innerText=text;
+      choice.onclick=action;
+      parent.append(choice);
+    };
+    const submenu=(entry,options)=>{
+      option(menu,entry,()=>{
+        const sub=document.createElement("div");
+        sub.role="menu";
+        for(const [text,action] of Object.entries(options)) option(sub,text,action);
+        menu.append(sub);
+      });
+    };
+    submenu("Flytta till",{"Inkorg":()=>move("Inkorg"),"Borttagna objekt":()=>move("Borttagna objekt")});
+    submenu("Kategorisera",{"Blå kategori":()=>{
+      const current=row.querySelector("[data-category]");
+      if (current) current.remove();
+      else row.insertAdjacentHTML("beforeend",'<span data-category="Blå kategori">Blå</span>');
+      menu.remove();
+    }});
+    submenu("Snooza",{"I morgon":()=>move("tomorrow")});
+    const report=kind=>{
+      document.body.insertAdjacentHTML("beforeend", '<div role="dialog">Rapportera '+kind+'<button>Rapportera</button></div>');
+      document.body.lastElementChild.querySelector("button").onclick=()=>move(kind);
+    };
+    submenu("Rapportera",{"Rapportera nätfiske":()=>report("nätfiske"),"Rapportera skräppost":()=>report("skräppost")});
+    document.body.append(menu);
+  };
+  topSearchInput.onkeydown = event => {
+    if (event.key === "Enter" && event.target.value === "old" && document.querySelector("button").innerText === "Alla mappar") {
+      row.dataset.convid = "other-folder";
+      row.innerText = "Pat Example\nOld mail\n10:35";
+    }
+  };
+  function compose(kind) {
+    const box = document.createElement("section");
+    const address = kind.startsWith("reply") ? "ada@example.org" : "";
+    const cc = kind === "replyAll" ? "pat@example.org" : "";
+    box.innerHTML = '<div><input aria-label="Till" type="email" multiple value="'+address+'"></div>'
+      + '<div><input aria-label="Kopia" type="email" multiple value="'+cc+'"></div>'
+      + '<div><input aria-label="Hemlig kopia" type="email" multiple></div>'
+      + '<input placeholder="Lägg till ett ämne" value="'+(kind === "new" ? "" : "Meeting")+'">'
+      + '<div role="textbox" aria-label="Meddelandetext" contenteditable="true">'+(kind === "new" ? "" : "Original")+'</div>'
+      + '<input type="file"><div data-app-section="Attachment"></div><button>Skicka</button>'
+      + '<input type="checkbox" aria-label="Begär läskvitto"><button aria-label="Skicka senare"></button>';
+    box.querySelector('[aria-label="Skicka senare"]').onclick=()=>box.dataset.scheduled="true";
+    if (kind === "forward") {
+      const field = box.firstElementChild;
+      field.innerHTML = '<div contenteditable="true" aria-label="Till" style="min-height:20px"></div>';
+      field.firstChild.onkeydown = event => {
+        if (event.key !== ";") return;
+        const chip = document.createElement("span");
+        chip.contentEditable = false;
+        chip.title = event.target.innerText;
+        chip.innerText = "Pat";
+        event.target.replaceChildren(chip);
+      };
+    }
+    box.querySelector('[type=file]').onchange = async event => {
+      const file = event.target.files[0];
+      if (await file.text() === "contents" || (file.size===3000000 && (await file.slice(-1).text())==="X"))
+        box.querySelector('[data-app-section]').innerText = file.name;
+    };
+    box.querySelector("button").onclick = () => {
+      document.title = kind + " " + box.querySelector('[role=textbox]').innerText.trim().replace(/\s+/g," ");
+      box.remove();
+    };
+    box.querySelector('[role=textbox]').oninput = () => {
+      if (box.querySelector('[placeholder]').value === "Recheck")
+        setTimeout(() => box.querySelector('[aria-label=Till]').value = "changed@example.org", 650);
+    };
+    document.body.append(box);
+  }
+</script>

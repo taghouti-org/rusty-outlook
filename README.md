@@ -1,90 +1,69 @@
 # <img src="assets/icon.png" width="38" alt=""> Rusty Outlook
 
-Outlook mail and calendar in a desktop window for **Linux, macOS, and Windows**. Rusty Outlook is an independent Rust project with no affiliation to Microsoft.
+A native Outlook mail and calendar client for **Linux, macOS, and Windows**. Rusty Outlook is an independent Rust project with no affiliation to Microsoft.
 
-[Download the preview](#get-the-app) · [Build from source](#build-from-source) · [Contribute](CONTRIBUTING.md) · [MIT license](LICENSE)
+[Build from source](#build-from-source) · [Connect a mailbox](docs/native-client.md#connect-a-mailbox) · [Contribute](CONTRIBUTING.md) · [MIT license](LICENSE)
 
-Sign in with a work, school, or personal Microsoft account to use Outlook on the web. No app registration or client ID is needed. You can also explore the optional native mail reader and calendar with offline sample data.
+Read and organize mail, draft replies, and plan meetings in a native window. A dedicated browser profile keeps Outlook signed in behind the app. A window appears when Microsoft needs your input. Choose **Explore demo mailbox** to try the interface offline.
 
-![Rusty Outlook’s native demo with the inbox, reading pane, and a sample attachment](docs/inbox.png)
+![Rusty Outlook’s demo inbox, reading pane, and a sample attachment](docs/inbox.png)
 
 ## Get the app
 
-[Rusty Outlook v0.3.0 Preview](https://github.com/Max-Gulda/rusty-outlook/releases/tag/v0.3.0) brings a dedicated sign-in window to Linux, a new copper icon, and fixes for drafts and calendar edits.
+[Build the current source](#build-from-source) for the new sign-in flow. The [v0.3.0 preview downloads](https://github.com/Max-Gulda/rusty-outlook/releases/tag/v0.3.0) predate this change.
 
-| Platform | Download | Start |
-| --- | --- | --- |
-| Debian 13 or Ubuntu 24.04, x64 | [Debian package](https://github.com/Max-Gulda/rusty-outlook/releases/download/v0.3.0/rusty-outlook_0.3.0_amd64.deb) | Open in your package installer. |
-| Other Linux, x64 | [Linux archive](https://github.com/Max-Gulda/rusty-outlook/releases/download/v0.3.0/rusty-outlook-linux-x86_64.tar.gz) | Extract and run `./rusty-outlook`. |
-| macOS, Apple silicon | [Apple silicon ZIP](https://github.com/Max-Gulda/rusty-outlook/releases/download/v0.3.0/rusty-outlook-macos-arm64.zip) | Move **Rusty Outlook.app** to Applications. |
-| macOS, Intel | [Intel ZIP](https://github.com/Max-Gulda/rusty-outlook/releases/download/v0.3.0/rusty-outlook-macos-x86_64.zip) | Move **Rusty Outlook.app** to Applications. |
-| Windows, x64 | [Windows ZIP](https://github.com/Max-Gulda/rusty-outlook/releases/download/v0.3.0/rusty-outlook-windows-x86_64.zip) | Extract and run `rusty-outlook.exe`. |
+## Connect a mailbox
 
-Compare the SHA-256 digest of your download with [SHA256SUMS](https://github.com/Max-Gulda/rusty-outlook/releases/download/v0.3.0/SHA256SUMS). See [Releases](https://github.com/Max-Gulda/rusty-outlook/releases) for all builds and release notes.
+1. Select **Work or school** or **Personal**.
+2. Select **Stay signed in on this device** if you want to reuse the browser profile next time.
+3. Choose **Sign in with Microsoft** and complete any prompts in the separate window.
 
-- **Linux** packages require glibc 2.39 or newer. The Debian package installs GTK 3 and WebKitGTK 4.1 dependencies. For the archive on Ubuntu 24.04, install them with `sudo apt install libgtk-3-0t64 libwebkit2gtk-4.1-0`.
-- **macOS** builds are ad hoc signed and lack Apple notarization. **Windows** builds are unsigned and require the [WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/). Device or organization policies may block preview builds.
+Opening a conversation marks it as read. Right-click a conversation to change that status or its flag. Press **Enter** in search to search across folders. Select **New mail**, **Reply**, **Reply all** or **Forward**, then **Review and send** to check the recipients before sending.
 
-## Sign in and use Outlook
+Start typing a name or email address in **To**, **Cc** or **Bcc** to see saved contacts and Outlook suggestions. Click a match or select it with the arrow keys and press **Enter** or **Tab**.
 
-1. Choose **Work or school account** or **Personal Microsoft account**.
-2. Keep **Open this account type next time** selected to skip the picker on future launches.
-3. Complete [Microsoft sign-in](https://support.microsoft.com/en-us/outlook/how-to-sign-in-to-outlook-on-the-web), including any verification your organization requires.
+New messages preview your Outlook signature. Remembered accounts keep a local copy across restarts. Rusty Outlook checks for changes in the background after sign-in and every 15 minutes while running. Use **Signature → Refresh from Outlook** for an immediate check. The [compose guide](docs/native-client.md#compose-and-send) covers local signatures and how to finish a message if Outlook asks you to check the draft.
 
-**On Linux**, Rusty Outlook opens a dedicated Chrome, Chromium, or Edge window. Work and personal accounts have separate browser profiles. Mail and Calendar share the same session for each account type. If you installed the Debian package, right-click the launcher for **Open calendar**, **Choose an account**, or **Open in the built-in window**.
+Select the calendar icon for **Day**, **Week**, **Month** and **Agenda** views. Drag an appointment to propose a new time. Review and save changes in the Microsoft controls inside the app.
 
-**On Windows and macOS**, Outlook opens in the built-in web view. Linux also uses this view when no supported browser is available. The toolbar shows the current host and includes mail, calendar, navigation, and account controls.
+![A week of demo appointments in Rusty Outlook](docs/calendar.png)
+
+Use your account menu to switch mailboxes. **Settings** includes Swedish, dark mode, the mail ribbon, signatures, notifications, reminders, undo send and optional offline reading.
+
+For a trusted local AI client, enable **Settings → MCP**. The [MCP guide](docs/mcp.md) explains how to connect Codex or another client to search and read mail and list calendar events. Access is off by default.
+
+The app uses Outlook’s rendered controls. Availability depends on your account, permissions and Outlook layout. If a control is unavailable, choose **Open Outlook** in Mail. Close that window and choose **Refresh** when you return.
+
+[Features and limits](docs/native-client.md#mail-and-calendar) · [Keyboard shortcuts](docs/native-client.md#keyboard-shortcuts) · [Saved sign-in](docs/native-client.md#saved-sign-in)
 
 <details>
-<summary>Account picker and launch options</summary>
-
-![The two Microsoft account choices, default browser links, and offline demo](docs/accounts.png)
+<summary>Launch options</summary>
 
 | Option | Action |
 | --- | --- |
-| `--accounts` | Choose an account type again |
-| `--work` or `--personal` | Open the corresponding mailbox |
-| `--calendar` or `--embedded` | On Linux, use the saved account type or default to work |
+| No option or `--native` | Open the inbox, restoring a saved sign-in when available |
+| `--accounts` | Skip the saved session and show sign-in |
+| `--calendar` | Open the native calendar after sign-in |
+| `--offline` | Read a saved offline copy of your primary mailbox and calendar |
 | `--demo` | Open the offline demo |
-| `--native` | Connect with Microsoft Graph |
 | `--help` or `--version` | Print usage or version information without opening a mailbox |
 
 </details>
 
-### Sessions and troubleshooting
-
-- **Upgrading on Linux.** The dedicated browser window has its own profile. You may need to sign in once after switching from the built-in window. To keep using your existing built-in session, launch with `--embedded`.
-- **Switch accounts or sign out.** Use the profile menu in Outlook to sign out. Closing the window keeps the session. Use **Accounts** in the built-in toolbar or launch with `--accounts` to return to the picker.
-- **A browser is required by your organization.** Use the default-browser links on the picker. Your everyday browser, the dedicated browser profile, and the built-in window each manage their own sign-in.
-- **Linux sign-in freezes or reports an unsupported browser.** Update to the [latest preview](#get-the-app) and try the default-browser links on the picker. The built-in Linux view identifies itself as Chrome-compatible, so Microsoft may label it as Chrome on Linux.
-
-Rusty Outlook stores the startup choice in `startup.json`. The browser manages its own cookies, cache, and session. The native Graph client does not import these credentials.
-
-## Try the native interface
-
-Choose **Explore demo mailbox** to try reading, composing, and organizing mail and editing calendar events. The demo never sends mail. It resets when you leave, and files you explicitly save stay on disk.
-
-### Connect a mailbox
-
-To use the native interface with live mail, select **Advanced · Connect with Microsoft Graph**. Only this mode requires a Microsoft Entra application ID. Mail is read-only by default. You can opt into sending, organizing mail, and managing calendar events.
-
-[Set up Microsoft Graph](docs/native-client.md#connect-a-mailbox) · [Features and limits](docs/native-client.md#mail-and-calendar) · [Keyboard shortcuts](docs/native-client.md#keyboard-shortcuts)
-
 ## Build from source
 
-Install stable Rust with Cargo and your platform's build tools.
+Install stable Rust with Cargo and your platform's build tools. Outlook sign-in requires Chrome, Chromium, Edge, Brave or Vivaldi.
 
 - **Windows** requires the MSVC Rust toolchain, Visual Studio C++ Build Tools, and a Windows SDK.
 - **macOS** requires Xcode Command Line Tools.
-- **Linux** supports X11 and Wayland. Install the development libraries for your distribution below. A desktop portal with a file chooser or Zenity provides attachment dialogs. Linux Secret Service is optional for the native client's saved sign-in.
+- **Linux** supports X11 and Wayland. Install the development libraries for your distribution below. A desktop portal with a file chooser or Zenity provides attachment dialogs.
 
 <details>
 <summary>Debian and Ubuntu dependencies</summary>
 
 ```sh
-sudo apt install build-essential pkg-config libdbus-1-dev libx11-dev libxi-dev \
-  libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libgl1-mesa-dev \
-  libgtk-3-dev libwebkit2gtk-4.1-dev
+sudo apt install build-essential pkg-config libx11-dev libxi-dev \
+  libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libgl1-mesa-dev
 ```
 
 </details>
@@ -93,9 +72,8 @@ sudo apt install build-essential pkg-config libdbus-1-dev libx11-dev libxi-dev \
 <summary>Fedora dependencies</summary>
 
 ```sh
-sudo dnf install gcc gcc-c++ pkgconf-pkg-config dbus-devel libX11-devel libXi-devel \
-  libxkbcommon-devel libxkbcommon-x11-devel wayland-devel mesa-libGL-devel \
-  gtk3-devel webkit2gtk4.1-devel
+sudo dnf install gcc gcc-c++ pkgconf-pkg-config libX11-devel libXi-devel \
+  libxkbcommon-devel libxkbcommon-x11-devel wayland-devel mesa-libGL-devel
 ```
 
 </details>
@@ -107,15 +85,13 @@ cargo build --release --locked
 cargo run --release --locked -- --demo
 ```
 
-Launch `target/release/rusty-outlook` (`.exe` on Windows) without arguments for Microsoft sign-in.
+Launch `target/release/rusty-outlook` (`.exe` on Windows) without arguments to open your mailbox or sign in.
 
 ## Contributing
 
 See the [contribution guide](CONTRIBUTING.md) for the code layout, local tests, and packaging checks. [Report a bug](https://github.com/Max-Gulda/rusty-outlook/issues/new?template=bug_report.yml) using sample data and remove personal information and sign-in details first.
 
 [Report security vulnerabilities privately](SECURITY.md).
-
-[Rusty Teams](https://github.com/danieldaeschle/rusty-teams) inspired the Linux browser profile. Rusty Outlook keeps the mailbox in that window without launching a debugging port or injecting scripts into Outlook.
 
 ## License
 

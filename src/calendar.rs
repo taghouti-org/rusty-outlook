@@ -1,12 +1,17 @@
-use crate::graph::ItemVersion;
 use crate::mail::Recipient;
-use crate::session::random_id;
 use anyhow::{ensure, Context, Result};
-use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveDateTime, TimeZone, Utc};
-use serde::Deserialize;
+use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveDateTime, TimeZone};
 
 pub fn monday(date: NaiveDate) -> NaiveDate {
     date - Duration::days(date.weekday().num_days_from_monday() as i64)
+}
+
+pub fn month_weeks(date: NaiveDate) -> impl Iterator<Item = NaiveDate> {
+    let first = date.with_day(1).unwrap();
+    let next = first + chrono::Months::new(1);
+    (0..6)
+        .map(move |i| monday(first) + Duration::weeks(i))
+        .take_while(move |week| *week < next)
 }
 
 fn local_time(time: NaiveDateTime) -> Result<DateTime<Local>> {
@@ -15,136 +20,121 @@ fn local_time(time: NaiveDateTime) -> Result<DateTime<Local>> {
     )
 }
 
-pub fn week_bounds(week: NaiveDate) -> Result<(DateTime<Utc>, DateTime<Utc>)> {
-    let midnight =
-        |date: NaiveDate| local_time(date.and_hms_opt(0, 0, 0).unwrap()).map(|t| t.to_utc());
-    Ok((midnight(week)?, midnight(week + Duration::weeks(1))?))
-}
-
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct Appointment {
     pub id: String,
-    pub etag: Option<String>,
     pub title: String,
     pub start: DateTime<Local>,
     pub end: DateTime<Local>,
     pub location: String,
     pub notes: String,
     pub all_day: bool,
+    #[serde(skip)]
     pub organizer: Option<Recipient>,
+    #[serde(skip)]
     pub attendees: Vec<Recipient>,
+    #[serde(skip)]
     pub personal: bool,
-    pub link: Option<String>,
+    #[serde(default)]
+    pub teams: bool,
+    #[serde(default)]
+    pub repeat: Repeat,
 }
 
 impl Appointment {
-    pub fn version(&self) -> ItemVersion {
-        ItemVersion {
-            id: self.id.clone(),
-            etag: self.etag.clone(),
-        }
-    }
-
     pub fn on_day(&self, date: NaiveDate) -> bool {
         let start = date.and_hms_opt(0, 0, 0).unwrap();
         self.end.naive_local() > start && self.start.naive_local() < start + Duration::days(1)
     }
 
+    pub fn occurrences(&self, week: NaiveDate) -> Vec<Self> {
+        if self.repeat == Repeat::Never {
+            return if self.start.date_naive() < week + Duration::weeks(1)
+                && self.end.naive_local() > week.and_time(chrono::NaiveTime::MIN)
+            {
+                vec![self.clone()]
+            } else {
+                Vec::new()
+            };
+        }
+        let origin = self.start.date_naive();
+        let length = self.end.naive_local() - self.start.naive_local();
+        let days = length.num_days().clamp(0, 366) + 1;
+        (-days..7)
+            .filter_map(|offset| {
+                let date = week + Duration::days(offset);
+                if date < origin
+                    || !match self.repeat {
+                        Repeat::Daily => true,
+                        Repeat::Weekly => date.weekday() == origin.weekday(),
+                        Repeat::Monthly => date.day() == origin.day(),
+                        Repeat::Yearly => {
+                            date.day() == origin.day() && date.month() == origin.month()
+                        }
+                        Repeat::Never => false,
+                    }
+                {
+                    return None;
+                }
+                let at = date.and_time(self.start.time());
+                let start = local_time(at).ok()?;
+                let end = local_time(at + length).ok()?;
+                if end.naive_local() <= week.and_time(chrono::NaiveTime::MIN) {
+                    return None;
+                }
+                Some(Self {
+                    start,
+                    end,
+                    ..self.clone()
+                })
+            })
+            .collect()
+    }
+
     pub fn hours(&self) -> String {
         if self.all_day {
-            return "All day".into();
+            return crate::text::t("All day").into();
         }
-        let end = if self.end.date_naive() == self.start.date_naive() {
-            "%H:%M"
+        let day = if self.end.date_naive() == self.start.date_naive() {
+            String::new()
         } else {
-            "%a %H:%M"
+            crate::text::date(self.end.date_naive(), "%a ")
         };
-        format!("{} – {}", self.start.format("%H:%M"), self.end.format(end))
+        format!(
+            "{} – {day}{}",
+            self.start.format("%H:%M"),
+            self.end.format("%H:%M")
+        )
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct GraphEvent {
-    id: String,
-    #[serde(rename = "@odata.etag")]
-    etag: Option<String>,
-    subject: Option<String>,
-    start: EventTime,
-    end: EventTime,
-    is_all_day: bool,
-    is_organizer: bool,
-    pub is_cancelled: bool,
-    #[serde(rename = "type")]
-    event_type: String,
-    location: Option<Location>,
-    body_preview: Option<String>,
-    organizer: Option<Recipient>,
-    #[serde(default)]
-    attendees: Vec<Recipient>,
-    web_link: Option<String>,
+pub enum Repeat {
+    #[default]
+    Never,
+    Daily,
+    Weekly,
+    Monthly,
+    Yearly,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Location {
-    display_name: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct EventTime {
-    date_time: String,
-    time_zone: String,
-}
-
-impl EventTime {
-    fn local(&self, all_day: bool) -> Result<DateTime<Local>> {
-        let time = self.date_time.parse::<NaiveDateTime>()?;
-        if all_day {
-            return local_time(time.date().and_hms_opt(0, 0, 0).unwrap());
+impl Repeat {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Never => "Does not repeat",
+            Self::Daily => "Daily",
+            Self::Weekly => "Weekly",
+            Self::Monthly => "Monthly",
+            Self::Yearly => "Yearly",
         }
-        ensure!(
-            self.time_zone == "UTC",
-            "Expected UTC from the calendar service."
-        );
-        Ok(time.and_utc().with_timezone(&Local))
-    }
-}
-
-impl TryFrom<GraphEvent> for Appointment {
-    type Error = anyhow::Error;
-    fn try_from(event: GraphEvent) -> Result<Self> {
-        Ok(Self {
-            id: event.id,
-            etag: event.etag,
-            title: event
-                .subject
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "(No title)".into()),
-            start: event.start.local(event.is_all_day)?,
-            end: event.end.local(event.is_all_day)?,
-            location: event
-                .location
-                .and_then(|loc| loc.display_name)
-                .unwrap_or_default(),
-            notes: event.body_preview.unwrap_or_default(),
-            all_day: event.is_all_day,
-            personal: event.is_organizer
-                && event.attendees.is_empty()
-                && event.event_type == "singleInstance"
-                && !event.is_all_day,
-            organizer: event.organizer,
-            attendees: event.attendees,
-            link: event.web_link,
-        })
     }
 }
 
 #[derive(Clone)]
 pub struct EventForm {
-    pub original: Option<ItemVersion>,
-    pub transaction_id: String,
+    pub original: Option<String>,
+    pub original_date: Option<NaiveDate>,
     pub title: String,
     pub date: String,
     pub start: String,
@@ -152,13 +142,18 @@ pub struct EventForm {
     pub end: String,
     pub location: String,
     pub notes: String,
+    pub all_day: bool,
+    pub attendees: String,
+    pub teams: bool,
+    pub repeat: Repeat,
+    pub scheduling: bool,
 }
 
 impl EventForm {
-    pub fn new(date: NaiveDate) -> Result<Self> {
-        Ok(Self {
+    pub fn new(date: NaiveDate) -> Self {
+        Self {
             original: None,
-            transaction_id: random_id()?,
+            original_date: None,
             title: String::new(),
             date: date.to_string(),
             start: "09:00".into(),
@@ -166,13 +161,18 @@ impl EventForm {
             end: "10:00".into(),
             location: String::new(),
             notes: String::new(),
-        })
+            all_day: false,
+            attendees: String::new(),
+            teams: false,
+            repeat: Repeat::Never,
+            scheduling: false,
+        }
     }
 
     pub fn edit(item: &Appointment) -> Self {
         Self {
-            original: Some(item.version()),
-            transaction_id: String::new(),
+            original: Some(item.id.clone()),
+            original_date: Some(item.start.date_naive()),
             title: item.title.clone(),
             date: item.start.date_naive().to_string(),
             start: item.start.format("%H:%M").to_string(),
@@ -180,11 +180,31 @@ impl EventForm {
             end: item.end.format("%H:%M").to_string(),
             location: item.location.clone(),
             notes: item.notes.clone(),
+            all_day: item.all_day,
+            attendees: crate::mail::addresses(&item.attendees),
+            teams: item.teams,
+            repeat: item.repeat,
+            scheduling: false,
         }
+    }
+
+    pub fn moved(item: &Appointment, date: NaiveDate, minute: u32) -> Result<Self> {
+        let at = date
+            .and_hms_opt(minute / 60, minute % 60, 0)
+            .context("Choose a time within the day.")?;
+        let start = local_time(at)?;
+        let end = start + (item.end - item.start);
+        let mut form = Self::edit(item);
+        form.date = date.to_string();
+        form.start = start.format("%H:%M").to_string();
+        form.end_date = end.date_naive().to_string();
+        form.end = end.format("%H:%M").to_string();
+        Ok(form)
     }
 
     pub fn times(&self) -> Result<(DateTime<Local>, DateTime<Local>)> {
         ensure!(!self.title.trim().is_empty(), "Give this event a title.");
+        crate::mail::recipients(&self.attendees)?;
         let parse = |date: &str, time: &str| {
             let time = NaiveDateTime::parse_from_str(
                 &format!("{} {}", date.trim(), time.trim()),
@@ -197,8 +217,14 @@ impl EventForm {
             );
             local_time(time)
         };
-        let start = parse(&self.date, &self.start)?;
-        let end = parse(&self.end_date, &self.end)?;
+        let start = parse(&self.date, if self.all_day { "00:00" } else { &self.start })?;
+        let mut end = parse(
+            &self.end_date,
+            if self.all_day { "00:00" } else { &self.end },
+        )?;
+        if self.all_day && end == start {
+            end = local_time(end.naive_local() + Duration::days(1))?;
+        }
         ensure!(end > start, "The end must come after the start.");
         Ok((start, end))
     }
@@ -208,9 +234,29 @@ impl EventForm {
 mod tests {
     use super::*;
     #[test]
+    fn month_grid_starts_on_monday_and_spans_the_last_week() {
+        for (year, month, rows) in [
+            (2026, 2, 5),
+            (2024, 2, 5),
+            (2026, 8, 6),
+            (2026, 12, 5),
+            (2027, 2, 4),
+        ] {
+            let date = NaiveDate::from_ymd_opt(year, month, 15).unwrap();
+            let weeks = month_weeks(date).collect::<Vec<_>>();
+            assert_eq!(weeks.len(), rows);
+            assert_eq!(weeks[0].weekday(), chrono::Weekday::Mon);
+            assert!(weeks[0] <= date.with_day(1).unwrap());
+            assert!(
+                weeks[rows - 1] + Duration::weeks(1)
+                    >= date.with_day(1).unwrap() + chrono::Months::new(1)
+            );
+        }
+    }
+    #[test]
     fn validates_date_ranges_across_year_boundaries() {
         let date = NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
-        let mut form = EventForm::new(date).unwrap();
+        let mut form = EventForm::new(date);
         form.title = "Handover".into();
         form.start = "23:00".into();
         form.end = "00:30".into();
@@ -221,24 +267,12 @@ mod tests {
     }
     #[test]
     fn event_years_must_fit_the_calendar_date_format() {
-        let mut form = EventForm::new(Local::now().date_naive()).unwrap();
+        let mut form = EventForm::new(Local::now().date_naive());
         form.title = "Planning".into();
         for date in ["+262142-12-31", "0000-01-01"] {
             form.date = date.into();
             form.end_date = date.into();
             assert!(form.times().is_err(), "accepted {date}");
         }
-    }
-
-    #[test]
-    fn converts_graph_fractional_seconds_as_utc() {
-        let time = EventTime {
-            date_time: "2026-08-20T13:15:00.0000000".into(),
-            time_zone: "UTC".into(),
-        };
-        assert_eq!(
-            time.local(false).unwrap().to_utc().to_rfc3339(),
-            "2026-08-20T13:15:00+00:00"
-        );
     }
 }

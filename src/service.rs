@@ -5,32 +5,75 @@ use std::sync::{
     mpsc, Arc,
 };
 use std::thread;
+use std::time::{Duration, Instant};
 
 use crate::calendar::{Appointment, EventForm};
 use crate::demo::Demo;
-use crate::graph::{Graph, ItemVersion};
-use crate::mail::{Compose, Detail, Folder, Message};
-use crate::session::{Prompt, Session, Settings};
-use anyhow::{ensure, Context, Result};
+use crate::mail::{Compose, Detail, Folder, FolderEntry, InboxTab, Message, Recipient};
+use crate::session::{OutlookSession, Settings};
+use anyhow::{Context, Result};
 use chrono::NaiveDate;
 use eframe::egui;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub enum Change {
     Read(bool),
     Flag(bool),
+    Pin(bool),
+    Category(String, bool),
+    Snooze(Snooze),
+    Report { phishing: bool },
     Move(Folder),
 }
 
-#[derive(Default, Debug)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Snooze {
+    Later,
+    Tomorrow,
+    NextWeek,
+}
+
+impl Snooze {
+    pub fn wake(self) -> chrono::DateTime<chrono::Local> {
+        use chrono::{Duration, Local};
+        let now = Local::now();
+        let date = match self {
+            Self::Later => return now + Duration::hours(3),
+            Self::Tomorrow => now.date_naive() + Duration::days(1),
+            Self::NextWeek => crate::calendar::monday(now.date_naive()) + Duration::weeks(1),
+        };
+        date.and_hms_opt(9, 0, 0)
+            .and_then(|d| d.and_local_timezone(Local).earliest())
+            .unwrap_or(now + Duration::days(1))
+    }
+}
+
+#[derive(Default, Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Messages {
+    pub folders: Vec<FolderEntry>,
+    pub tab: Option<InboxTab>,
     pub folder: Folder,
-    pub search: String,
+    pub query: String,
     pub items: Vec<Message>,
     pub next: Option<String>,
 }
 
 impl Messages {
+    pub fn folders(&self) -> Vec<Folder> {
+        let mut folders = Folder::ALL
+            .into_iter()
+            .filter(|f| {
+                *f != Folder::Snoozed || self.folders.iter().any(|entry| &entry.folder == f)
+            })
+            .collect::<Vec<_>>();
+        for entry in &self.folders {
+            if !folders.contains(&entry.folder) {
+                folders.push(entry.folder.clone());
+            }
+        }
+        folders
+    }
     pub fn append(&mut self, page: Messages) {
         let mut ids: std::collections::HashSet<_> =
             self.items.iter().map(|m| m.id.clone()).collect();
@@ -41,38 +84,60 @@ impl Messages {
 }
 
 pub enum Request {
+    Mcp(crate::mcp::Call),
+    Offline(Option<Box<crate::offline::Snapshot>>),
     Profile,
+    ViewOutlook,
+    Show(crate::view::View),
+    Render(crate::view::Update),
+    Back,
     List {
         folder: Folder,
-        search: String,
+        tab: Option<InboxTab>,
+        query: String,
         next: Option<String>,
     },
+    CreateFolder(String),
+    Sort(crate::mail::Sort),
     Open(String),
+    Expand(String),
     Change(String, Change),
+    Signature,
+    Suggest(String, tokio::sync::oneshot::Sender<Vec<Recipient>>),
     Write(Box<Compose>, bool),
+    Schedule(Box<Compose>),
+    ConfirmSend,
     Download {
         message: String,
         file: String,
         path: PathBuf,
     },
     Week(NaiveDate),
+    PrefetchWeek {
+        date: NaiveDate,
+        passive: bool,
+    },
     SaveEvent(EventForm),
-    RemoveEvent(ItemVersion),
+    RemoveEvent(String),
     Disconnect,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Activity {
+    BrowserSignIn,
     Profile,
     SigningOut,
+    Rendering,
     Working(&'static str),
 }
 
 impl Activity {
     pub fn label(self) -> &'static str {
         match self {
+            Self::BrowserSignIn => "Connecting to Microsoft…",
             Self::Profile => "Opening mailbox…",
             Self::SigningOut => "Signing out…",
+            Self::Rendering => "Updating…",
             Self::Working(label) => label,
         }
     }
@@ -82,33 +147,45 @@ impl Request {
     pub fn activity(&self) -> Activity {
         Activity::Working(match self {
             Self::Profile => return Activity::Profile,
+            Self::Offline(_) => "Updating offline copy…",
+            Self::Mcp(_) => "Reading Outlook…",
+            Self::ViewOutlook | Self::Show(_) => "Opening Outlook…",
+            Self::Render(_) => return Activity::Rendering,
+            Self::Back => "Returning…",
+            Self::List { query, .. } if !query.is_empty() => "Searching all folders…",
             Self::List { .. } => "Loading messages…",
+            Self::CreateFolder(_) => "Creating folder…",
+            Self::Sort(_) => "Sorting…",
             Self::Open(_) => "Opening message…",
+            Self::Expand(_) => "Loading conversation…",
             Self::Change(..) => "Updating message…",
-            Self::Write(_, true) => "Sending…",
+            Self::Signature => "Loading signature…",
+            Self::Suggest(..) => "Searching Outlook…",
+            Self::Write(_, true) | Self::Schedule(_) => "Preparing message…",
+            Self::ConfirmSend => "Sending…",
             Self::Write(_, false) => "Saving draft…",
             Self::Download { .. } => "Saving attachment…",
-            Self::Week(_) => "Loading calendar…",
+            Self::Week(_) | Self::PrefetchWeek { .. } => "Loading calendar…",
             Self::SaveEvent(_) => "Saving event…",
             Self::RemoveEvent(_) => "Removing event…",
             Self::Disconnect => return Activity::SigningOut,
         })
     }
-
-    pub fn allowed(&self, settings: &Settings) -> bool {
-        match self {
-            Self::Change(..) | Self::Write(..) => settings.manage_mail,
-            Self::Week(_) | Self::SaveEvent(_) | Self::RemoveEvent(_) => settings.calendar,
-            _ => true,
-        }
-    }
 }
 
 pub enum Reply {
+    Offline(bool),
     Profile(String),
+    ViewingOutlook,
+    Showing(crate::view::View),
+    Frame(Option<crate::view::Frame>),
+    Returned,
     Messages(Messages, bool),
+    FolderCreated(Folder),
+    Sorted(crate::mail::Sort, Messages),
     Opened(Detail),
     Changed(String, Change),
+    Review(String),
     Written(bool),
     Downloaded(PathBuf),
     Week(NaiveDate, Vec<Appointment>),
@@ -118,10 +195,14 @@ pub enum Reply {
 }
 
 pub enum Event {
-    Prompt(Prompt),
+    Prompt,
     Connected,
+    Account(Settings),
     Warning(String),
     Finished(Result<Reply>),
+    Update(Messages, bool),
+    Signature(Option<Detail>),
+    WeekPreview(NaiveDate, Result<Vec<Appointment>>),
 }
 
 pub fn save_file(path: &Path, write: impl FnOnce(&mut std::fs::File) -> Result<()>) -> Result<()> {
@@ -135,7 +216,7 @@ pub fn save_file(path: &Path, write: impl FnOnce(&mut std::fs::File) -> Result<(
 }
 
 pub struct Worker {
-    commands: mpsc::Sender<Request>,
+    commands: Option<mpsc::Sender<Request>>,
     pub events: mpsc::Receiver<Event>,
     cancelled: Arc<AtomicBool>,
 }
@@ -155,8 +236,25 @@ impl Drop for Worker {
 }
 
 impl Worker {
+    pub fn stop_sign_in_on_exit(&mut self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+        self.commands = None;
+        // Let the worker reap the browser and discard the temporary profile before process exit.
+        while self
+            .events
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .is_ok()
+        {}
+    }
+
+    pub fn mailbox(&self) -> Option<mpsc::Sender<Request>> {
+        self.commands.clone()
+    }
+
     pub fn send(&self, request: Request) -> Result<()> {
         self.commands
+            .as_ref()
+            .context("The mailbox connection closed.")?
             .send(request)
             .map_err(|_| anyhow::anyhow!("The mailbox connection closed."))
     }
@@ -175,37 +273,156 @@ impl Worker {
                 ctx.request_repaint();
             };
             if start == Start::Forget {
-                let result = Settings::stored().forget().map(|()| Reply::Disconnected);
+                let mut account = settings;
+                let result = account.forget().map(|()| Reply::Disconnected);
                 emit(Event::Finished(result));
                 return;
             }
-            let mut backend = if start == Start::Demo {
-                Backend::Demo(Demo::new())
+            let auth = if start == Start::Demo {
+                Ok(Backend::Demo(Demo::new()))
             } else {
-                let auth = Session::connect(
+                OutlookSession::connect(
                     settings,
                     start == Start::Restore,
-                    |p| emit(Event::Prompt(p)),
-                    || flag.load(Ordering::Relaxed),
-                );
-                match auth {
-                    Ok(session) => Backend::Live(session),
-                    Err(error) => {
-                        emit(Event::Finished(Err(error)));
-                        return;
-                    }
+                    || emit(Event::Prompt),
+                    flag.clone(),
+                )
+                .map(|session| Backend::Outlook(Box::new(session)))
+            };
+            let mut backend = match auth {
+                Ok(backend) => backend,
+                Err(error) => {
+                    emit(Event::Finished(Err(error)));
+                    return;
                 }
             };
+            let mut next_signature = None;
+            let mut next_mail = Instant::now() + Duration::from_secs(3);
             emit(Event::Connected);
-            while let Ok(request) = requests.recv() {
-                if flag.load(Ordering::Relaxed) {
-                    break;
-                }
-                let result = backend.perform(request);
-                if let Backend::Live(session) = &mut backend {
-                    if let Some(warning) = session.warning.take() {
-                        emit(Event::Warning(warning));
+            while !flag.load(Ordering::Relaxed) {
+                let mut wake = next_mail;
+                if let (Some(next), Backend::Outlook(session)) = (&mut next_signature, &mut backend)
+                {
+                    if Instant::now() >= *next {
+                        let result = session.poll_signature(|| {
+                            emit(Event::Warning(
+                                "Could not save your signature on this device.".into(),
+                            ));
+                        });
+                        let delay = match result {
+                            Ok(None) => Duration::from_millis(300),
+                            Ok(Some(detail)) => {
+                                emit(Event::Signature(Some(detail)));
+                                Duration::from_secs(15 * 60)
+                            }
+                            Err(_) => {
+                                emit(Event::Signature(None));
+                                Duration::from_secs(60)
+                            }
+                        };
+                        *next = Instant::now() + delay;
                     }
+                    wake = wake.min(*next);
+                }
+                let request = match requests
+                    .recv_timeout(wake.saturating_duration_since(Instant::now()))
+                {
+                    Ok(request) => request,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() < next_mail => continue,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        next_mail = Instant::now() + Duration::from_secs(3);
+                        if let Backend::Outlook(session) = &mut backend {
+                            if let Ok(Some((page, arrived))) = session.changes() {
+                                if let Err(error) = session.update_cache(|cache| {
+                                    cache.list(&page);
+                                    true
+                                }) {
+                                    emit(Event::Warning(error.to_string()));
+                                }
+                                emit(Event::Update(page, arrived));
+                            }
+                        }
+                        continue;
+                    }
+                };
+                if let Request::Mcp(call) = request {
+                    if !call.reply.is_closed() {
+                        let result = match &mut backend {
+                            Backend::Outlook(session) => {
+                                session.lookup(call.query, &call.open_unread, &call.reply)
+                            }
+                            Backend::Demo(_) => {
+                                Err(anyhow::anyhow!("MCP needs a connected mailbox."))
+                            }
+                        };
+                        let _ = call.reply.send(result);
+                    }
+                    continue;
+                }
+                if matches!(request, Request::Signature) {
+                    next_signature = Some(Instant::now());
+                    continue;
+                }
+                if let Request::Suggest(query, reply) = request {
+                    if let Backend::Outlook(session) = &mut backend {
+                        if !reply.is_closed() {
+                            let people = session.suggest(&query, || reply.is_closed());
+                            if reply.send(people.unwrap_or_default()).is_ok() {
+                                ctx.request_repaint();
+                            }
+                        }
+                    }
+                    continue;
+                }
+                let preview = if let Request::PrefetchWeek { date, passive } = request {
+                    Some((date, passive))
+                } else {
+                    None
+                };
+                if matches!(request, Request::Profile) {
+                    if let Backend::Outlook(session) = &mut backend {
+                        if let Err(error) = session.save() {
+                            emit(Event::Warning(format!(
+                                "Could not save your sign-in. {error}"
+                            )));
+                        }
+                        if let Err(error) = session.restore_cache() {
+                            emit(Event::Warning(format!(
+                                "Could not restore offline mail. {error}"
+                            )));
+                        }
+                        emit(Event::Account(session.settings().clone()));
+                        if let Some(detail) = session.settings().cached_signature() {
+                            emit(Event::Signature(Some(detail)));
+                        }
+                        next_signature = Some(Instant::now());
+                    }
+                }
+                let result = match &mut backend {
+                    Backend::Demo(demo) => demo.perform(request),
+                    Backend::Outlook(session) => {
+                        let result = session.perform(request);
+                        if let Ok(reply) = &result {
+                            if let Err(error) = session.update_cache(|cache| cache.record(reply)) {
+                                emit(Event::Warning(error.to_string()));
+                            }
+                        }
+                        result
+                    }
+                };
+                if let Some((date, passive)) = preview {
+                    if passive && result.is_err() {
+                        continue;
+                    }
+                    emit(Event::WeekPreview(
+                        date,
+                        result.and_then(|reply| match reply {
+                            Reply::Week(_, events) => Ok(events),
+                            _ => anyhow::bail!("Calendar week is unavailable."),
+                        }),
+                    ));
+                    continue;
                 }
                 let done = matches!(result, Ok(Reply::Disconnected));
                 emit(Event::Finished(result));
@@ -215,7 +432,7 @@ impl Worker {
             }
         });
         Self {
-            commands,
+            commands: Some(commands),
             events,
             cancelled,
         }
@@ -224,30 +441,7 @@ impl Worker {
 
 enum Backend {
     Demo(Demo),
-    Live(Session),
-}
-
-impl Backend {
-    fn perform(&mut self, request: Request) -> Result<Reply> {
-        match self {
-            Self::Demo(demo) => demo.perform(request),
-            Self::Live(session) => {
-                if matches!(request, Request::Disconnect) {
-                    session.sign_out()?;
-                    return Ok(Reply::Disconnected);
-                }
-                ensure!(
-                    request.allowed(&session.settings),
-                    "Reconnect with the required permissions."
-                );
-                if matches!(request, Request::Profile) {
-                    session.save();
-                }
-                let http = session.http.clone();
-                Graph::new(&http, session.token()?).perform(request)
-            }
-        }
-    }
+    Outlook(Box<OutlookSession>),
 }
 
 #[cfg(test)]

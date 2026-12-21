@@ -1,4 +1,4 @@
-use crate::graph::ItemVersion;
+use crate::text::{date, t};
 use anyhow::{ensure, Context, Result};
 use chrono::{DateTime, Local, Utc};
 use email_address::EmailAddress;
@@ -7,7 +7,17 @@ use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Default, Copy, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Sort {
+    #[default]
+    Date,
+    Sender,
+    Size,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Folder {
     #[default]
     Inbox,
@@ -16,19 +26,22 @@ pub enum Folder {
     Archive,
     Junk,
     Trash,
+    Snoozed,
+    Custom(String),
 }
 
 impl Folder {
-    pub const ALL: [Folder; 6] = [
+    pub const ALL: [Folder; 7] = [
         Self::Inbox,
         Self::Drafts,
         Self::Sent,
         Self::Archive,
         Self::Junk,
         Self::Trash,
+        Self::Snoozed,
     ];
 
-    pub fn id(self) -> &'static str {
+    pub fn id(&self) -> &'static str {
         match self {
             Self::Inbox => "inbox",
             Self::Drafts => "drafts",
@@ -36,10 +49,20 @@ impl Folder {
             Self::Archive => "archive",
             Self::Junk => "junkemail",
             Self::Trash => "deleteditems",
+            Self::Snoozed => "snoozed",
+            // Only Outlook's own tree control resolves a custom folder name.
+            Self::Custom(_) => "inbox",
         }
     }
 
-    pub fn label(self) -> &'static str {
+    pub fn display(&self) -> &str {
+        match self {
+            Self::Custom(name) => name,
+            _ => t(self.label()),
+        }
+    }
+
+    pub fn label(&self) -> &str {
         match self {
             Self::Inbox => "Inbox",
             Self::Drafts => "Drafts",
@@ -47,17 +70,29 @@ impl Folder {
             Self::Archive => "Archive",
             Self::Junk => "Junk",
             Self::Trash => "Deleted",
+            Self::Snoozed => "Snoozed",
+            Self::Custom(name) => name,
         }
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FolderEntry {
+    pub folder: Folder,
+    pub unread: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum InboxTab {
+    Focused,
+    Other,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Message {
     pub id: String,
-    #[serde(rename = "@odata.etag")]
-    pub etag: Option<String>,
-    pub change_key: Option<String>,
     pub subject: Option<String>,
     pub from: Option<Recipient>,
     #[serde(default)]
@@ -69,6 +104,7 @@ pub struct Message {
     #[serde(default)]
     pub bcc_recipients: Vec<Recipient>,
     pub received_date_time: Option<DateTime<Utc>>,
+    pub displayed_time: Option<String>,
     #[serde(default)]
     pub is_read: bool,
     #[serde(default)]
@@ -77,22 +113,28 @@ pub struct Message {
     pub has_attachments: bool,
     pub body_preview: Option<String>,
     pub flag: Option<Flag>,
-    pub web_link: Option<String>,
+    #[serde(default)]
+    pub pinned: bool,
+    pub snoozed_until: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub categories: Vec<String>,
+    pub size: Option<u64>,
+    pub tab: Option<InboxTab>,
 }
 
-#[derive(Clone, Default, Debug, Deserialize)]
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Flag {
     pub flag_status: String,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Recipient {
     pub email_address: Address,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Address {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -115,7 +157,7 @@ impl Recipient {
             .as_deref()
             .filter(|s| !s.trim().is_empty())
             .or(self.email_address.address.as_deref())
-            .unwrap_or("Unknown")
+            .unwrap_or_else(|| t("Unknown"))
     }
 
     pub fn email(&self) -> &str {
@@ -133,6 +175,13 @@ pub fn addresses(recipients: &[Recipient]) -> String {
 }
 
 impl Message {
+    pub fn categorize(&mut self, name: &str, on: bool) {
+        self.categories.retain(|c| !c.eq_ignore_ascii_case(name));
+        if on {
+            self.categories.push(name.into());
+        }
+    }
+
     pub fn reply_copies(&self, account: &str) -> Vec<Recipient> {
         let mut excluded = std::collections::HashSet::from([account.to_ascii_lowercase()]);
         for person in self.reply_to.iter().chain(&self.from) {
@@ -154,22 +203,22 @@ impl Message {
         self.subject
             .as_deref()
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or("(No subject)")
+            .unwrap_or_else(|| t("(No subject)"))
     }
 
     pub fn sender(&self) -> &str {
         self.from
             .as_ref()
             .map(Recipient::name)
-            .unwrap_or("Unknown sender")
+            .unwrap_or_else(|| t("Unknown sender"))
     }
 
-    pub fn correspondent(&self, folder: Folder) -> &str {
-        if self.is_draft || folder == Folder::Sent {
+    pub fn correspondent(&self, folder: &Folder) -> &str {
+        if self.is_draft || *folder == Folder::Sent {
             self.to_recipients
                 .first()
                 .map(Recipient::name)
-                .unwrap_or("No recipient")
+                .unwrap_or_else(|| t("No recipient"))
         } else {
             self.sender()
         }
@@ -198,44 +247,80 @@ impl Message {
 
     pub fn timestamp(&self, full: bool) -> String {
         let Some(timestamp) = self.received_date_time else {
-            return String::new();
+            return self.displayed_time.clone().unwrap_or_default();
         };
         let local = timestamp.with_timezone(&Local);
-        let format = if full {
-            "%a, %e %b %Y  ·  %H:%M"
+        if full {
+            format!(
+                "{}  ·  {}",
+                date(local.date_naive(), "%a, %e %b %Y"),
+                local.format("%H:%M")
+            )
         } else if local.date_naive() == Local::now().date_naive() {
-            "%H:%M"
+            local.format("%H:%M").to_string()
         } else {
-            "%b %-d"
-        };
-        local.format(format).to_string()
+            date(local.date_naive(), "%b %-d")
+        }
     }
 }
 
-#[derive(Default, Debug, Clone)]
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Detail {
     pub id: String,
     pub text: String,
+    pub content: Vec<Part>,
+    pub expandable: bool,
+    pub styles: Vec<u8>,
+    pub invitation: bool,
+    pub read: Option<bool>,
     pub attachments: Vec<Attachment>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Part {
+    pub section: bool,
+    pub text: String,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub heading: bool,
+    pub link: String,
+    #[serde(default, deserialize_with = "inline_image", skip_serializing)]
+    pub image: Option<eframe::egui::ColorImage>,
+    #[serde(skip)]
+    pub texture: Option<eframe::egui::TextureHandle>,
+}
+
+// Decode the browser's bounded canvas output on the mailbox worker.
+fn inline_image<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<eframe::egui::ColorImage>, D::Error> {
+    use base64::Engine;
+    let png = String::deserialize(input)?;
+    Ok(base64::engine::general_purpose::STANDARD
+        .decode(png)
+        .ok()
+        .and_then(|bytes| eframe::icon_data::from_png_bytes(&bytes).ok())
+        .map(|image| {
+            eframe::egui::ColorImage::from_rgba_unmultiplied(
+                [image.width as usize, image.height as usize],
+                &image.rgba,
+            )
+        }))
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Attachment {
     pub id: String,
     pub name: String,
-    pub size: u64,
     #[serde(default)]
-    pub is_inline: bool,
-    #[serde(rename = "@odata.type", default)]
-    pub kind: String,
+    pub size: u64,
 }
 
 impl Attachment {
-    pub fn downloadable(&self) -> bool {
-        self.kind.ends_with(".fileAttachment") || self.kind.ends_with(".itemAttachment")
-    }
-
     pub fn filename(&self) -> String {
         download_name(&self.name)
     }
@@ -277,22 +362,60 @@ pub fn size_label(bytes: u64) -> String {
     }
 }
 
-#[derive(Clone)]
+pub const MAX_UPLOAD: usize = 25_000_000;
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Upload {
     pub name: String,
+    #[serde(with = "file_bytes")]
     pub data: Arc<[u8]>,
 }
 
-#[derive(Clone, Debug, Default)]
+mod file_bytes {
+    use super::*;
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    pub fn serialize<S: serde::Serializer>(bytes: &[u8], s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&STANDARD.encode(bytes))
+    }
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Arc<[u8]>, D::Error> {
+        let data = String::deserialize(d)?;
+        STANDARD
+            .decode(data)
+            .map(Arc::from)
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ComposeKind {
     #[default]
     New,
     Reply(String),
+    ReplyAll(String),
     Forward(String),
-    Draft(ItemVersion),
+    Draft(String),
 }
 
-#[derive(Default, Clone)]
+pub const BOLD: u8 = 1;
+pub const ITALIC: u8 = 2;
+pub const UNDERLINE: u8 = 4;
+
+pub fn runs<'a>(text: &'a str, styles: &'a [u8]) -> impl Iterator<Item = (&'a str, u8)> + 'a {
+    let mut chars = text.char_indices().enumerate().peekable();
+    let style = |index: usize| styles.get(index).copied().unwrap_or_default();
+    std::iter::from_fn(move || {
+        let (index, (start, _)) = chars.next()?;
+        let bits = style(index);
+        while chars.peek().is_some_and(|(next, _)| style(*next) == bits) {
+            chars.next();
+        }
+        let end = chars.peek().map_or(text.len(), |(_, (end, _))| *end);
+        Some((&text[start..end], bits))
+    })
+}
+
+#[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Compose {
     pub kind: ComposeKind,
     pub to: String,
@@ -302,6 +425,15 @@ pub struct Compose {
     pub text: String,
     pub files: Vec<Upload>,
     pub retained_files: Vec<String>,
+    pub styles: Vec<u8>,
+    #[serde(skip)]
+    pub typing_style: u8,
+    pub receipt: bool,
+    pub omit_signature: bool,
+}
+
+pub fn valid_address(value: &str) -> bool {
+    !value.contains(['\n', '\r', ',', ';', '<', '>']) && EmailAddress::is_valid(value)
 }
 
 pub fn recipients(value: &str) -> Result<Vec<Recipient>> {
@@ -312,7 +444,7 @@ pub fn recipients(value: &str) -> Result<Vec<Recipient>> {
         .filter(|s| !s.is_empty())
     {
         ensure!(
-            !item.contains(['\n', '\r', '<', '>']) && EmailAddress::is_valid(item),
+            valid_address(item),
             "Check the address “{item}”. Use email addresses separated by commas."
         );
         recipients.push(Recipient::new(None, item.into()));
@@ -350,6 +482,7 @@ impl Compose {
 
     pub fn reply_all(message: &Message, account: &str) -> Self {
         Self {
+            kind: ComposeKind::ReplyAll(message.id.clone()),
             cc: addresses(&message.reply_copies(account)),
             ..Self::reply(message)
         }
@@ -365,10 +498,7 @@ impl Compose {
 
     pub fn edit(message: &Message, detail: &Detail) -> Self {
         Self {
-            kind: ComposeKind::Draft(ItemVersion {
-                id: message.id.clone(),
-                etag: message.etag.clone(),
-            }),
+            kind: ComposeKind::Draft(message.id.clone()),
             to: addresses(&message.to_recipients),
             cc: addresses(&message.cc_recipients),
             bcc: addresses(&message.bcc_recipients),
@@ -379,11 +509,14 @@ impl Compose {
                 .iter()
                 .map(Attachment::filename)
                 .collect(),
-            files: Vec::new(),
+            styles: detail.styles.clone(),
+            ..Default::default()
         }
     }
 
     pub fn validate(&self, send: bool) -> Result<()> {
+        self.check_files()?;
+        let reply = matches!(self.kind, ComposeKind::Reply(_) | ComposeKind::ReplyAll(_));
         let to = recipients(&self.to)?;
         let cc = recipients(&self.cc)?;
         let bcc = recipients(&self.bcc)?;
@@ -392,11 +525,11 @@ impl Compose {
             "Add a recipient first."
         );
         ensure!(
-            !send || !matches!(self.kind, ComposeKind::Reply(_)) || !to.is_empty(),
+            !send || !reply || !to.is_empty(),
             "This message has no reply address."
         );
         ensure!(
-            !matches!(self.kind, ComposeKind::Reply(_)) || !self.text.trim().is_empty(),
+            !reply || !self.text.trim().is_empty(),
             "Write your reply first."
         );
         ensure!(
@@ -417,32 +550,56 @@ impl Compose {
         Ok(())
     }
 
+    pub fn validate_live(&self) -> Result<()> {
+        self.check_files()?;
+        // Outlook resolves the original recipients, including Reply-To and lists.
+        if matches!(self.kind, ComposeKind::Reply(_) | ComposeKind::ReplyAll(_)) {
+            ensure!(!self.text.trim().is_empty(), "Write your reply first.");
+            return Ok(());
+        }
+        self.validate(true)
+    }
+
+    pub fn check_files(&self) -> Result<()> {
+        let mut names = std::collections::HashSet::new();
+        let mut total = 0;
+        for file in &self.files {
+            ensure!(
+                file.name == download_name(&file.name) && names.insert(file.name.to_lowercase()),
+                "Use unique attachment filenames without special characters."
+            );
+            total += file.data.len();
+            ensure!(total <= MAX_UPLOAD, "Choose files totaling 25 MB or less.");
+        }
+        Ok(())
+    }
+
     pub fn attach(&mut self, path: &Path) -> Result<()> {
-        // Leave room for base64 expansion and message content in Graph's single POST.
-        const MAX_FILES: usize = 2_500_000;
-        ensure!(
-            matches!(self.kind, ComposeKind::New),
-            "Add files when composing a new message."
-        );
         let name = path
             .file_name()
             .context("Select a file.")?
             .to_string_lossy()
             .to_string();
         let used: usize = self.files.iter().map(|f| f.data.len()).sum();
+        let meta = std::fs::metadata(path)?;
+        ensure!(meta.is_file(), "Select a regular file.");
+        let remaining = MAX_UPLOAD.saturating_sub(used);
+        ensure!(
+            meta.len() <= remaining as u64,
+            "Choose files totaling 25 MB or less."
+        );
         let file = std::fs::File::open(path)?;
         ensure!(file.metadata()?.is_file(), "Select a regular file.");
         let mut bytes = Vec::new();
-        file.take((MAX_FILES - used + 1) as u64)
-            .read_to_end(&mut bytes)?;
-        ensure!(
-            used + bytes.len() <= MAX_FILES,
-            "Choose files totaling 2.5 MB or less."
-        );
+        file.take(remaining as u64 + 1).read_to_end(&mut bytes)?;
         self.files.push(Upload {
             name,
             data: bytes.into(),
         });
+        if let Err(error) = self.check_files() {
+            self.files.pop();
+            return Err(error);
+        }
         Ok(())
     }
 }
@@ -450,6 +607,26 @@ impl Compose {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn attachments_allow_larger_files_without_replacing_a_previous_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("notes.pdf");
+        let mut form = Compose::default();
+        std::fs::File::create(&file)
+            .unwrap()
+            .set_len(3_000_000)
+            .unwrap();
+        form.attach(&file).unwrap();
+        assert!(form.attach(&file).is_err());
+        let big = dir.path().join("big.pdf");
+        std::fs::File::create(&big)
+            .unwrap()
+            .set_len(22_000_001)
+            .unwrap();
+        assert!(form.attach(&big).is_err());
+        assert_eq!(form.files.len(), 1);
+        assert_eq!(form.files[0].data.len(), 3_000_000);
+    }
     #[test]
     fn search_matches_sender_or_subject_case_insensitively() {
         let message = Message {

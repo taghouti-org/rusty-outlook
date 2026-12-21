@@ -8,7 +8,8 @@ body:
 
         Use the demo mailbox when possible.
         Remove email addresses, message contents, sign-in links, codes,
-        cookies, tokens, and session IDs.
+        cookies, tokens, and session IDs. Never attach an offline copy,
+        draft, browser profile or MCP settings file.
   - type: input
     id: version
     attributes:
@@ -20,7 +21,7 @@ body:
     id: platform
     attributes:
       label: Operating system and version
-      description: On Linux, include your browser and whether you use Wayland or X11.
+      description: On Linux, include whether you use Wayland or X11.
     validations:
       required: true
   - type: dropdown
@@ -29,10 +30,12 @@ body:
       label: Where did the problem occur?
       options:
         - Installation or startup
-        - Account picker
-        - Dedicated browser window
-        - Built-in web view
-        - Native Microsoft Graph client
+        - Microsoft sign-in
+        - Mail
+        - Calendar
+        - Local AI access (MCP)
+        - Offline reading
+        - Desktop notifications or tray
         - Offline demo
         - Unsure
   - type: textarea

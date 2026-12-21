@@ -1,23 +1,27 @@
 [Desktop Entry]
 Type=Application
 Name=Rusty Outlook
-Comment=Read Outlook mail and manage your calendar
+Comment=Manage Outlook mail and calendar events
+Comment[sv]=Hantera e-post och kalenderhändelser i Outlook
 Exec=rusty-outlook
 Icon=rusty-outlook
 Terminal=false
 Categories=Office;Email;Calendar;
 Keywords=Mail;Microsoft;Calendar;
 StartupWMClass=rusty-outlook
-Actions=Calendar;Accounts;Embedded;
+Actions=Calendar;Accounts;Offline;
 
 [Desktop Action Calendar]
 Name=Open calendar
+Name[sv]=Öppna kalendern
 Exec=rusty-outlook --calendar
 
 [Desktop Action Accounts]
-Name=Choose an account
+Name=Show sign-in
+Name[sv]=Visa inloggning
 Exec=rusty-outlook --accounts
 
-[Desktop Action Embedded]
-Name=Open in the built-in window
-Exec=rusty-outlook --embedded
+[Desktop Action Offline]
+Name=Work offline
+Name[sv]=Arbeta offline
+Exec=rusty-outlook --offline
