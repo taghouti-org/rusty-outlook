@@ -162,7 +162,19 @@ impl Page {
     }
 
     /// Draws a copied message in a separate blank page, where it can't run scripts or reach Outlook.
-    pub fn draw(&mut self, html: &str, width: u32, scale: f32) -> Result<Document> {
+    pub fn draw(&mut self, html: &str, width: u32, scale: f32, dark: bool) -> Result<Document> {
+        // Mail is written for white paper. Turning lightness around keeps every colour readable
+        // and lands white on the app's own dark background. Pictures are turned back.
+        const DARK: &str = "<style>html{background:#fff!important;filter:invert(.875) hue-rotate(180deg)!important}
+img{filter:invert(1) hue-rotate(180deg)!important}</style></body>";
+        let darkened;
+        let html = match html.rsplit_once("</body>") {
+            Some((before, after)) if dark => {
+                darkened = format!("{before}{DARK}{after}");
+                &darkened
+            }
+            _ => html,
+        };
         ensure!(self.hidden, "Outlook is open in its own window.");
         let tab = match self.reader.take() {
             Some(tab) => tab,

@@ -14,12 +14,13 @@ pub(super) struct Preferences {
     pub undo: u32,
     pub tray: bool,
     pub close_to_tray: bool,
+    pub updates: bool,
 }
 
 impl Default for Preferences {
     fn default() -> Self {
         Self {
-            dark: false,
+            dark: true,
             swedish: false,
             ribbon: true,
             notifications: true,
@@ -27,6 +28,7 @@ impl Default for Preferences {
             undo: 10,
             tray: true,
             close_to_tray: true,
+            updates: true,
         }
     }
 }
@@ -121,6 +123,15 @@ impl Outlook {
                                 Err(error) => self.error = Some(error.to_string()),
                             }
                         }
+                        ui.separator();
+                    }
+                    if let Some(status) = &self.update_status {
+                        ui.label(label(t("Updates")));
+                        ui.checkbox(&mut self.prefs.updates, t("Check for updates automatically"));
+                        ui.horizontal_wrapped(|ui| {
+                            self.check_updates |= ui.button(t("Check now")).clicked();
+                            ui.label(muted(format!("{} · {status}", env!("CARGO_PKG_VERSION"))));
+                        });
                         ui.separator();
                     }
                     ui.label(label(t("Desktop")));

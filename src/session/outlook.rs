@@ -725,12 +725,17 @@ impl OutlookSession {
                 detail.id = id;
                 Ok(Reply::Opened(detail))
             }
-            Request::Draw { id, width, scale } => {
+            Request::Draw {
+                id,
+                width,
+                scale,
+                dark,
+            } => {
                 let html = self.html.take().filter(|(open, _)| *open == id);
                 // The simplified text stays on screen when drawing fails.
                 let drawn = match (&html, &mut self.page) {
                     (Some((_, html)), Some(page)) => page
-                        .draw(html, width.clamp(320, 2000), scale.clamp(1., 2.))
+                        .draw(html, width.clamp(320, 2000), scale.clamp(1., 2.), dark)
                         .ok(),
                     _ => None,
                 };

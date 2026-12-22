@@ -1,5 +1,6 @@
 use super::{style::*, Launch, Outlook, Screen, Settings, Start};
 use crate::instance::Instance;
+use crate::update::{Action, Updater};
 use eframe::egui;
 use std::sync::mpsc;
 
@@ -9,6 +10,7 @@ pub struct Desktop {
     saved: Vec<Settings>,
     tray: super::desktop::Tray,
     launches: Option<mpsc::Receiver<&'static str>>,
+    updater: Updater,
 }
 
 impl Desktop {
@@ -28,6 +30,7 @@ impl Desktop {
             saved: Vec::new(),
             tray: Default::default(),
             launches,
+            updater: Default::default(),
         }
     }
 
@@ -47,6 +50,26 @@ impl Desktop {
             }
         });
         ctx.request_repaint();
+    }
+
+    fn updates(&mut self, ctx: &egui::Context) {
+        let app = &mut self.active;
+        if app.demo || app.smoke_test {
+            return;
+        }
+        if std::mem::take(&mut app.check_updates) {
+            self.updater.check_now(ctx);
+        }
+        let mut restart = self.updater.poll(ctx, app.prefs.updates);
+        match self.updater.banner(ctx) {
+            Some(Action::Restart) => restart = true,
+            Some(Action::Open(url)) => ctx.open_url(egui::OpenUrl::new_tab(url)),
+            None => (),
+        }
+        app.update_status = self.updater.supported().then(|| self.updater.status());
+        if restart {
+            self.tray.run(ctx, app, "restart");
+        }
     }
 
     fn accounts(&mut self, ctx: &egui::Context) {
@@ -137,6 +160,7 @@ impl eframe::App for Desktop {
             app.check_reminders(ctx);
         }
         self.tray.catch_close(ctx, &mut self.active);
+        self.updates(ctx);
         let menu = self.active.show_accounts;
         self.active.update(ctx, frame);
         self.active.check_reminders(ctx);

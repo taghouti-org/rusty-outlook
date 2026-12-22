@@ -688,11 +688,12 @@ fn drawn_exchange(session: &mut OutlookSession, id: &str) -> Result<()> {
     for gone in ["<script>", "onclick", "hidden preheader", "<button"] {
         assert!(!copy.contains(gone), "{gone} was copied");
     }
-    for (width, scale) in [(700, 1.), (420, 2.)] {
+    for (width, scale, dark) in [(700, 1., false), (420, 2., false), (700, 1., true)] {
         let draw = Request::Draw {
             id: id.into(),
             width,
             scale,
+            dark,
         };
         let Reply::Drawn(_, Some(mut document)) = session.perform(draw)? else {
             panic!("the message was not drawn")
@@ -702,10 +703,18 @@ fn drawn_exchange(session: &mut OutlookSession, id: &str) -> Result<()> {
         assert_eq!(document.links[0].url, "https://example.org/doc");
         let image = document.tiles[0].pixels.take().unwrap();
         assert_eq!(image.width(), (width as f32 * scale) as usize);
-        assert!(image
+        // The page background, and the caution banner's own colour in the light version.
+        let paper = if dark { 32 } else { 255 };
+        assert!(image.pixels[0]
+            .to_array()
+            .iter()
+            .take(3)
+            .all(|v| v.abs_diff(paper) <= 2));
+        let banner = image
             .pixels
             .iter()
-            .any(|p| p.to_array() == [235, 228, 110, 255]));
+            .any(|p| p.to_array() == [235, 228, 110, 255]);
+        assert_eq!(banner, !dark);
         if let Some(path) = std::env::var_os("RUSTY_OUTLOOK_DRAWN_SCREENSHOT") {
             let bytes: Vec<_> = image.pixels.iter().flat_map(|p| p.to_array()).collect();
             let [width, height] = image.size.map(|v| v as u32);
@@ -717,6 +726,7 @@ fn drawn_exchange(session: &mut OutlookSession, id: &str) -> Result<()> {
         id: "other".into(),
         width: 700,
         scale: 1.,
+        dark: false,
     };
     assert!(matches!(session.perform(other)?, Reply::Drawn(_, None)));
     assert_eq!(session.page()?.read("status", "")?["state"], "mail");

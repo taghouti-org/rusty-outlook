@@ -11,6 +11,7 @@ mod search;
 mod service;
 mod session;
 mod text;
+mod update;
 mod view;
 
 use eframe::egui;
@@ -91,5 +92,7 @@ fn main() -> anyhow::Result<()> {
         options,
         Box::new(move |cc| Ok(Box::new(app::Desktop::new(&cc.egui_ctx, launch, instance)))),
     )
-    .map_err(|error| anyhow::anyhow!("{error}"))
+    .map_err(|error| anyhow::anyhow!("{error}"))?;
+    update::restart_if_asked();
+    Ok(())
 }

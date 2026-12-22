@@ -71,6 +71,14 @@ Linux, Windows, and both Mac architectures. The manual
 [desktop workflow](https://github.com/Max-Gulda/rusty-outlook/actions/workflows/desktop.yml)
 also produces downloadable packages.
 
+## Releases
+
+Each push to `main` that changes more than documentation runs
+`.github/workflows/release.yml`. It tests the app, then builds, installs and
+launches the Debian package. To publish, raise `version` in `Cargo.toml` and
+`Cargo.lock`. The workflow creates the tag and the release, and installed
+copies offer the update.
+
 ## Packaging and artwork
 
 - On Debian or Ubuntu, install `desktop-file-utils` and `jq`, then run

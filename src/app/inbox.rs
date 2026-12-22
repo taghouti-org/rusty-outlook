@@ -570,17 +570,19 @@ impl Outlook {
                     next = Some(Request::Expand(msg.id.clone()));
                 }
                 let width = ui.available_width() as u32;
+                let dark = ui.visuals().dark_mode;
                 if detail.html
                     && idle
                     && next.is_none()
-                    && detail.asked.abs_diff(width) > 8
+                    && (detail.asked.0.abs_diff(width) > 8 || detail.asked.1 != dark)
                     && !ui.input(|i| i.pointer.any_down())
                 {
-                    detail.asked = width;
+                    detail.asked = (width, dark);
                     next = Some(Request::Draw {
                         id: detail.id.clone(),
                         width,
                         scale: ui.ctx().pixels_per_point(),
+                        dark,
                     });
                 }
                 match &mut detail.drawn {

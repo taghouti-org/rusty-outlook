@@ -20,10 +20,11 @@ Version: $version
 Architecture: $arch
 Section: mail
 Priority: optional
-Maintainer: Max-Gulda <100098993+Max-Gulda@users.noreply.github.com>
-Homepage: https://github.com/Max-Gulda/rusty-outlook
-Depends: libc6 (>= $glibc), libgcc-s1, libegl1, libgl1, libwayland-client0, libx11-6, libxi6, libxrandr2, libxcursor1, libxkbcommon0, libxkbcommon-x11-0
-Recommends: xdg-utils, xdg-desktop-portal | zenity
+Maintainer: taghouttarek <202666782+taghouttarek@users.noreply.github.com>
+Homepage: https://github.com/taghouti-org/rusty-outlook
+Depends: libc6 (>= $glibc), libgcc-s1, libegl1, libgl1, libwayland-client0, libx11-6, libxi6, libxrandr2, libxcursor1, libxkbcommon0, libxkbcommon-x11-0, curl
+Recommends: pkexec | policykit-1, xdg-utils, xdg-desktop-portal | zenity
+Suggests: google-chrome-stable | chromium | microsoft-edge-stable | brave-browser
 Description: Unofficial Outlook mail and calendar client
  Manage mail and calendar events in a native desktop app. Sign in with
  a separate Chromium-based browser profile or explore the offline demo.

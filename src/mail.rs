@@ -284,7 +284,7 @@ pub struct Detail {
     pub drawn: Option<crate::view::Document>,
     /// The last pane width that was requested, so a failure isn't retried forever.
     #[serde(skip)]
-    pub asked: u32,
+    pub asked: (u32, bool),
     #[serde(skip)]
     pub plain: bool,
 }

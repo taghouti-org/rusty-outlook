@@ -241,7 +241,8 @@ impl Tray {
     pub(super) fn run(&mut self, ctx: &Context, app: &mut Outlook, id: &str) {
         focus(ctx);
         self.hidden = false;
-        if id == "quit" {
+        if matches!(id, "quit" | "restart") {
+            crate::update::restart_after_exit(id == "restart");
             self.quitting = true;
             ctx.send_viewport_cmd(ViewportCommand::Close);
         } else if app.screen != Screen::Welcome

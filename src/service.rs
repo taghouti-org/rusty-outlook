@@ -105,6 +105,7 @@ pub enum Request {
         id: String,
         width: u32,
         scale: f32,
+        dark: bool,
     },
     LayoutReport(PathBuf),
     Change(String, Change),

@@ -91,6 +91,9 @@ pub struct Outlook {
     mcp_error: Option<String>,
     demo: bool,
     smoke_test: bool,
+    /// Empty until the first check. None where the app doesn't update itself.
+    update_status: Option<String>,
+    check_updates: bool,
     prompt: bool,
     account: String,
     busy: Option<Activity>,
@@ -182,6 +185,8 @@ impl Outlook {
             mcp_error: None,
             demo: false,
             smoke_test: false,
+            update_status: None,
+            check_updates: false,
             prompt: false,
             account: String::new(),
             busy: None,

@@ -69,7 +69,8 @@ jobs:
           cmp LICENSE target/check/LICENSE
           cmp LICENSE target/check/usr/share/doc/rusty-outlook/copyright
           xvfb-run -a target/check/rusty-outlook --smoke-test
-          xvfb-run -a dbus-run-session -- cargo test --release --locked -- --ignored
+          xvfb-run -a dbus-run-session -- cargo test --release --locked -- --ignored \
+            --skip the_published_release_can_be_downloaded
 
       - name: Package and launch Mac app
         if: runner.os == 'macOS'

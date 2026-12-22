@@ -1,98 +1,82 @@
 # <img src="assets/icon.png" width="38" alt=""> Rusty Outlook
 
-A native Outlook mail and calendar client for **Linux, macOS, and Windows**. Rusty Outlook is an independent Rust project with no affiliation to Microsoft.
+A fast native Outlook mail and calendar client for Linux, written in Rust. It signs in through your own browser, so you don't need a Microsoft application ID.
 
-[Build from source](#build-from-source) · [Connect a mailbox](docs/native-client.md#connect-a-mailbox) · [Contribute](CONTRIBUTING.md) · [MIT license](LICENSE)
+[Install](#install) · [Connect a mailbox](#connect-a-mailbox) · [User guide](docs/native-client.md) · [Releases](https://github.com/taghouti-org/rusty-outlook/releases)
 
-Read and organize mail, draft replies, and plan meetings in a native window. A dedicated browser profile keeps Outlook signed in behind the app. A window appears when Microsoft needs your input. Choose **Explore demo mailbox** to try the interface offline.
+![The demo inbox in dark mode, with the folder list, messages and an open email](docs/inbox.png)
 
-![Rusty Outlook’s demo inbox, reading pane, and a sample attachment](docs/inbox.png)
+## What it does
 
-## Get the app
+- **Full emails:** messages appear as HTML with working links, attachments and the whole earlier exchange.
+- **Mail tools:** search, reply, forward, move, flag, categorize, snooze and pin. You check the recipients before anything is sent.
+- **Calendar:** day, week, month and agenda views, with meeting reminders.
+- **Stays in the tray:** closing the window keeps it running. A red dot on the icon means unread mail.
+- **Dark by default:** emails are dark too. Switch to light in **Settings**.
+- **Updates itself:** the Debian package finds new versions and installs them when you agree.
+- **Several accounts**, optional offline reading, and optional read access for [local AI clients](docs/mcp.md).
 
-[Build the current source](#build-from-source) for the new sign-in flow. The [v0.3.0 preview downloads](https://github.com/Max-Gulda/rusty-outlook/releases/tag/v0.3.0) predate this change.
+![A week of demo appointments in dark mode](docs/calendar.png)
+
+## Install
+
+On Debian or Ubuntu (64-bit Intel or AMD, Ubuntu 22.04 or newer):
+
+```sh
+curl -fLO https://github.com/taghouti-org/rusty-outlook/releases/latest/download/rusty-outlook_amd64.deb
+sudo apt install ./rusty-outlook_amd64.deb
+```
+
+You also need Chrome, Chromium, Edge, Brave or Vivaldi for signing in. Start **Rusty Outlook** from your applications menu, or try it without an account:
+
+```sh
+rusty-outlook --demo
+```
+
+For other Linux distributions, the [latest release](https://github.com/taghouti-org/rusty-outlook/releases/latest) has a `.tar.gz` with the program. On Windows and macOS, [build it from source](#build-from-source).
+
+### Updates
+
+The app checks GitHub when it starts and every six hours. It downloads a new version, compares it with the checksum GitHub publishes, and shows **Install and restart**. Your system then asks for an administrator password. Turn checks off, or run one now, in **Settings → Updates**.
+
+The `.tar.gz` version only tells you about a new release and opens the download page.
 
 ## Connect a mailbox
 
 1. Select **Work or school** or **Personal**.
-2. Select **Stay signed in on this device** if you want to reuse the browser profile next time.
-3. Choose **Sign in with Microsoft** and complete any prompts in the separate window.
+2. Select **Stay signed in on this device** to keep your sign-in for next time.
+3. Choose **Sign in with Microsoft** and finish in the window that opens.
 
-Opening a conversation marks it as read. Right-click a conversation to change that status or its flag. Press **Enter** in search to search across folders. Select **New mail**, **Reply**, **Reply all** or **Forward**, then **Review and send** to check the recipients before sending.
-
-Start typing a name or email address in **To**, **Cc** or **Bcc** to see saved contacts and Outlook suggestions. Click a match or select it with the arrow keys and press **Enter** or **Tab**.
-
-New messages preview your Outlook signature. Remembered accounts keep a local copy across restarts. Rusty Outlook checks for changes in the background after sign-in and every 15 minutes while running. Use **Signature → Refresh from Outlook** for an immediate check. The [compose guide](docs/native-client.md#compose-and-send) covers local signatures and how to finish a message if Outlook asks you to check the draft.
-
-Select the calendar icon for **Day**, **Week**, **Month** and **Agenda** views. Drag an appointment to propose a new time. Review and save changes in the Microsoft controls inside the app.
-
-![A week of demo appointments in Rusty Outlook](docs/calendar.png)
-
-Use your account menu to switch mailboxes. **Settings** includes Swedish, dark mode, the mail ribbon, signatures, notifications, reminders, undo send and optional offline reading.
-
-For a trusted local AI client, enable **Settings → MCP**. The [MCP guide](docs/mcp.md) explains how to connect Codex or another client to search and read mail and list calendar events. Access is off by default.
-
-The app uses Outlook’s rendered controls. Availability depends on your account, permissions and Outlook layout. If a control is unavailable, choose **Open Outlook** in Mail. Close that window and choose **Refresh** when you return.
-
-[Features and limits](docs/native-client.md#mail-and-calendar) · [Keyboard shortcuts](docs/native-client.md#keyboard-shortcuts) · [Saved sign-in](docs/native-client.md#saved-sign-in)
-
-<details>
-<summary>Launch options</summary>
-
-| Option | Action |
-| --- | --- |
-| No option or `--native` | Open the inbox, restoring a saved sign-in when available |
-| `--accounts` | Skip the saved session and show sign-in |
-| `--calendar` | Open the native calendar after sign-in |
-| `--offline` | Read a saved offline copy of your primary mailbox and calendar |
-| `--demo` | Open the offline demo |
-| `--help` or `--version` | Print usage or version information without opening a mailbox |
-
-</details>
+Rusty Outlook reads the Outlook web page in a separate, hidden browser profile. What works depends on your account, your organization and Microsoft's page. If something is unavailable, choose **Open Outlook**. The [user guide](docs/native-client.md) covers every feature, keyboard shortcuts and where your data is stored.
 
 ## Build from source
 
-Install stable Rust with Cargo and your platform's build tools. Outlook sign-in requires Chrome, Chromium, Edge, Brave or Vivaldi.
-
-- **Windows** requires the MSVC Rust toolchain, Visual Studio C++ Build Tools, and a Windows SDK.
-- **macOS** requires Xcode Command Line Tools.
-- **Linux** supports X11 and Wayland. Install the development libraries for your distribution below. A desktop portal with a file chooser or Zenity provides attachment dialogs.
-
-<details>
-<summary>Debian and Ubuntu dependencies</summary>
+You need stable Rust. On Debian or Ubuntu, install these libraries first:
 
 ```sh
 sudo apt install build-essential pkg-config libx11-dev libxi-dev \
   libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libgl1-mesa-dev
 ```
 
-</details>
-
 <details>
-<summary>Fedora dependencies</summary>
+<summary>Fedora, Windows and macOS</summary>
 
-```sh
-sudo dnf install gcc gcc-c++ pkgconf-pkg-config libX11-devel libXi-devel \
-  libxkbcommon-devel libxkbcommon-x11-devel wayland-devel mesa-libGL-devel
-```
+- **Fedora:** `sudo dnf install gcc gcc-c++ pkgconf-pkg-config libX11-devel libXi-devel libxkbcommon-devel libxkbcommon-x11-devel wayland-devel mesa-libGL-devel`
+- **Windows:** the MSVC Rust toolchain, Visual Studio C++ Build Tools and a Windows SDK
+- **macOS:** Xcode Command Line Tools
 
 </details>
 
 ```sh
-git clone https://github.com/Max-Gulda/rusty-outlook.git
+git clone https://github.com/taghouti-org/rusty-outlook.git
 cd rusty-outlook
-cargo build --release --locked
 cargo run --release --locked -- --demo
 ```
 
-Launch `target/release/rusty-outlook` (`.exe` on Windows) without arguments to open your mailbox or sign in.
+To make a `.deb` yourself, install `jq` and `desktop-file-utils`, then run `cargo build --release --locked` and `bash packaging/linux.sh`. The [contribution guide](CONTRIBUTING.md) explains the code, tests and releases.
 
-## Contributing
+## Credits and license
 
-See the [contribution guide](CONTRIBUTING.md) for the code layout, local tests, and packaging checks. [Report a bug](https://github.com/Max-Gulda/rusty-outlook/issues/new?template=bug_report.yml) using sample data and remove personal information and sign-in details first.
+This is a fork of [Max-Gulda/rusty-outlook](https://github.com/Max-Gulda/rusty-outlook), and follows ideas from [Rusty Teams](https://github.com/danieldaeschle/rusty-teams). It is not affiliated with Microsoft.
 
-[Report security vulnerabilities privately](SECURITY.md).
-
-## License
-
-Rusty Outlook is available under the [MIT License](LICENSE).
+Available under the [MIT License](LICENSE).
