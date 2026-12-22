@@ -113,8 +113,8 @@ impl Outlook {
                         self.mcp_settings(ui);
                         ui.separator();
                     }
-                    if !self.demo && self.detail.is_some() {
-                        ui.label(label(t("Something missing in the open message?")));
+                    if !self.demo && self.worker.is_some() && self.screen == super::Screen::Mail {
+                        ui.label(label(t("A message is incomplete or doesn’t open?")));
                         ui.label(muted(t("The report describes the page layout. Words, names and addresses are masked. It stays on this device.")));
                         if ui
                             .add_enabled(self.busy.is_none(), Button::new(t("Save layout report")))

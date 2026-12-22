@@ -63,6 +63,8 @@ pub struct OutlookSession {
     references: std::collections::VecDeque<agent::Reference>,
     /// The open message as HTML, kept to redraw it at another width.
     html: Option<(String, String)>,
+    /// Where the last message stopped opening.
+    stopped: Option<String>,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -90,6 +92,7 @@ impl OutlookSession {
             cache: None,
             references: Default::default(),
             html: None,
+            stopped: None,
             cancelled,
         };
         let url = session.url("mail", "inbox");
@@ -283,7 +286,9 @@ impl OutlookSession {
             include_str!("outlook/extras.js")
         );
         let report = self.mail()?.evaluate(&script)?;
-        Ok(report.as_str().context("Open a message first.")?.to_owned())
+        let report = report.as_str().context("Open a message first.")?;
+        let stage = self.stopped.as_deref().unwrap_or("none");
+        Ok(format!("STOPPED {stage}\n{report}"))
     }
 
     fn select_mail(
@@ -706,9 +711,13 @@ impl OutlookSession {
                 Ok(Reply::FolderCreated(Folder::Custom(name)))
             }
             Request::Open(id) | Request::Expand(id) => {
-                let mut data = self
-                    .mail()?
-                    .read(if expand { "expand" } else { "open" }, &id)?;
+                let action = if expand { "expand" } else { "open" };
+                let mut data = self.mail()?.read(action, &id)?;
+                if data["state"] == "stopped" {
+                    // The message is selected now, so a slow one is often ready the second time.
+                    data = self.mail()?.read(action, &id)?;
+                }
+                self.stopped = data["stage"].as_str().map(str::to_owned);
                 ensure!(data["state"] == "opened", "This conversation is unavailable in the reading pane. Refresh or open Outlook.");
                 let html = data["html"].take();
                 let mut detail: Detail = serde_json::from_value(data)?;

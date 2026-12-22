@@ -723,6 +723,7 @@ fn drawn_exchange(session: &mut OutlookSession, id: &str) -> Result<()> {
         }
     }
     quoted_block_and_file_card(session, id)?;
+    messages_that_are_hard_to_open(session, id)?;
     let other = Request::Draw {
         id: "other".into(),
         width: 700,
@@ -735,6 +736,53 @@ fn drawn_exchange(session: &mut OutlookSession, id: &str) -> Result<()> {
         r#"{const pane = document.querySelector('[data-app-section="MailReadCompose"]'); pane.replaceChildren(...pane.fixture); true}"#,
     )?;
     session.perform(Request::Open(id.into()))?;
+    Ok(())
+}
+
+fn messages_that_are_hard_to_open(session: &mut OutlookSession, id: &str) -> Result<()> {
+    let open = |session: &mut OutlookSession, pane: &str, later: &str| -> Result<Detail> {
+        session.page()?.evaluate(&format!(
+            r#"{{
+            const pane = document.querySelector('[data-app-section="MailReadCompose"]');
+            const row = document.querySelector('[data-convid={id:?}]');
+            const subject = row.innerText.split(/\n+/)[1];
+            pane.innerHTML = `{pane}`.replace("SUBJECT", subject);
+            setTimeout(() => {{ {later} }}, 700);
+            true
+        }}"#
+        ))?;
+        match session.perform(Request::Open(id.into()))? {
+            Reply::Opened(detail) => Ok(detail),
+            _ => panic!("not opened"),
+        }
+    };
+    // An invitation can have no message body at all.
+    let invitation = open(
+        session,
+        r#"<div role="heading">SUBJECT</div><div>To: Ada Example</div><button>Accept</button><button>Decline</button>"#,
+        "",
+    )?;
+    assert!(invitation.text.is_empty() && invitation.invitation);
+    assert_eq!(invitation.recipients, ["To: Ada Example"]);
+    // Something else in the pane never finishes loading.
+    let busy = open(
+        session,
+        r#"<div role="heading">SUBJECT</div><div aria-busy="true">Summary</div><div id="UniqueMessageBody_9">Readable all along</div>"#,
+        "",
+    )?;
+    assert_eq!(busy.text, "Readable all along");
+    // The body is replaced and is away for a moment while the message is being read.
+    let replaced = open(
+        session,
+        r#"<div role="heading">SUBJECT</div><div id="UniqueMessageBody_10">Short</div><button aria-label="Expand message" aria-expanded="false" id="more">More</button>"#,
+        r#"pane.querySelector("\#more").onclick = e => { e.target.remove(); const body = pane.querySelector("\#UniqueMessageBody_10");
+            body.remove(); setTimeout(() => { body.textContent = "Short and the rest"; pane.append(body); }, 2500); }"#,
+    )?;
+    assert_eq!(replaced.text, "Short and the rest");
+    // When it really can't be read, the report says where it stopped.
+    let failed = open(session, "<div>Something else</div>", "");
+    assert!(failed.is_err());
+    assert!(session.layout_report()?.starts_with("STOPPED body"));
     Ok(())
 }
 

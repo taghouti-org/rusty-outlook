@@ -1,9 +1,13 @@
 async ({action, id, args, list, pane, row, chrome, visible, button, label, bodySelector, read, confirmedRead, wait, until, render, textLines, html, extras}) => {
+    // Say where opening stopped, so a layout report can explain it.
+    const stopped = stage => action === "open" || action === "expand" ? {state:"stopped", stage} : null;
     const target = row();
-    if (!target) return null;
+    if (!target) return stopped("row");
+    let patient = true;
     const bodies = () => {
         const root = pane();
-        if (!root || chrome(root, '[aria-busy=true]').length) return [];
+        // Wait for a loading pane at first. Later only a loading message counts, not a summary or an add-in.
+        if (!root || chrome(root, '[aria-busy=true]').some(el => patient || el.querySelector(bodySelector))) return [];
         return [...root.querySelectorAll(bodySelector)].filter(el => visible(el)
             && !el.parentElement.closest(bodySelector));
     };
@@ -53,14 +57,26 @@ async ({action, id, args, list, pane, row, chrome, visible, button, label, bodyS
     const selected = target.matches('[aria-selected=true]') || (!target.hasAttribute("aria-selected")
         && list.rustyOutlookOpened?.id === id && list.rustyOutlookOpened.body.isConnected);
     if (action==="inspect" && !args.openUnread && !confirmedRead(target)) return {state:"unread"};
+    const subject = textLines(target).filter(s => s.length > 3);
+    const shown = () => pane()?.innerText ?? "";
+    const shownBefore = shown();
     if (!selected) target.click();
+    let tries = 0;
     const loaded = await until(() => {
+        patient = ++tries < 25;
         const parts = bodies();
         const text = signature(parts);
         return (text || (parts.length && attachments().length)) &&
             (selected || text !== before || previous[0] !== parts[0]) && parts;
     }, 55);
-    if (!loaded) return null;
+    patient = false;
+    if (!loaded) {
+        // Invitations and some notices have no text. Their subject still shows that they are open.
+        const lines = pane() ? chrome(pane(), "[role=heading],h1,h2,h3,div,span").filter(el => !el.childElementCount).flatMap(textLines) : [];
+        const open = row() && !row().matches('[aria-selected=false]') && (selected || shown() !== shownBefore)
+            && !signature(bodies()) && subject.slice(1).some(s => lines.includes(s));
+        if (!open) return stopped("body");
+    }
     await wait(180);
     // Attachments and the quoted exchange can follow the body. Wait until the pane stops growing.
     for (let still = 0, before = -1, i = 0; still < 5 && i < 25; i++) {
@@ -97,12 +113,16 @@ async ({action, id, args, list, pane, row, chrome, visible, button, label, bodyS
             await wait(180);
         }
     }
+    // Opening earlier messages can replace the body for a moment.
+    if (loaded) await until(() => bodies().length, 50);
     const quotes = extra().quotes();
     const parts = [...bodies(), ...quotes].sort((a, b) =>
         a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
-    if (!parts.length || !row() || (row().matches('[aria-selected=false]') && !selected)) return null;
+    if (loaded && !parts.length) return stopped("lost");
+    // New mail can push the row off the list. Only a different selection means another message is open.
+    if ((action === "inspect" && !row()) || (row()?.matches('[aria-selected=false]') && !selected)) return stopped("selection");
     const files = attachments();
-    list.rustyOutlookOpened = {id, body:parts[0], files};
+    list.rustyOutlookOpened = {id, body:parts[0] ?? pane(), files};
     const text = parts.map(el => el.innerText).join("\n\n").trim().slice(0, 500000);
 
     if (action==="inspect") return {state:"opened", text, expandable:collapsed().length>0,
@@ -118,10 +138,10 @@ async ({action, id, args, list, pane, row, chrome, visible, button, label, bodyS
     // The innermost line that starts with a recipient label, above the first message.
     const recipients = [/^(to|à|till)\s*:/i, /^(cc|kopia)\s*:/i].flatMap(pattern => {
         const lines = chrome(pane(), "div,span").filter(el => pattern.test(el.innerText.trim())
-            && el.compareDocumentPosition(parts[0]) & Node.DOCUMENT_POSITION_FOLLOWING && !el.contains(parts[0]));
+            && (!parts.length || el.compareDocumentPosition(parts[0]) & Node.DOCUMENT_POSITION_FOLLOWING && !el.contains(parts[0])));
         const line = lines.filter(el => !/^[^:]*:\s*$/.test(el.innerText)).at(-1);
         return line ? [textLines(line).join(" ").replace(/\s+/g, " ").slice(0, 2000)] : [];
     });
-    return {state:"opened", text, recipients, html:await html(parts, header), invitation, expandable:collapsed().length > 0, content:render(parts), read:read(row()),
+    return {state:"opened", text, recipients, html:parts.length ? await html(parts, header) : "", invitation, expandable:collapsed().length > 0, content:render(parts), read:row() ? read(row()) : null,
         attachments:files.map(({name,size},index) => ({id:String(index), name,size}))};
 }

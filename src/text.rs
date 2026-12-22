@@ -85,7 +85,7 @@ pub fn t(key: &str) -> &str {
         "Undo send" => "Ångra sändning",
         "Off" => "Av",
         "Done" => "Klar",
-        "Something missing in the open message?" => "Saknas något i det öppna meddelandet?",
+        "A message is incomplete or doesn’t open?" => "Är ett meddelande ofullständigt eller öppnas inte?",
         "Save layout report" => "Spara layoutrapport",
         "The report describes the page layout. Words, names and addresses are masked. It stays on this device." => {
             "Rapporten beskriver sidans layout. Ord, namn och adresser maskeras. Den stannar på den här enheten."
@@ -112,6 +112,7 @@ pub fn t(key: &str) -> &str {
         "Show the sender and subject" => "Visa avsändare och ämne",
         "Open in the tray when I log in" => "Öppna i systemfältet när jag loggar in",
         "new messages" => "nya meddelanden",
+        "This message has no text." => "Det här meddelandet har ingen text.",
         "Show as HTML" => "Visa som HTML",
         "Show as text" => "Visa som text",
         "Text can be selected and copied" => "Text kan markeras och kopieras",

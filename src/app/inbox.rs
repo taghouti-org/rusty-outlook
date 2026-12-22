@@ -639,6 +639,10 @@ fn drawn_message(ui: &mut Ui, document: &mut crate::view::Document) {
 
 fn message_body(ui: &mut Ui, detail: &mut Detail) {
     if detail.content.is_empty() {
+        if detail.text.trim().is_empty() {
+            ui.label(muted(t("This message has no text.")));
+            return;
+        }
         ui.add(Label::new(&detail.text).wrap().selectable(true));
         return;
     }
