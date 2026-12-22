@@ -1,4 +1,4 @@
-async ({action, id, args, list, pane, row, chrome, visible, button, label, bodySelector, read, confirmedRead, wait, until, render, textLines, html}) => {
+async ({action, id, args, list, pane, row, chrome, visible, button, label, bodySelector, read, confirmedRead, wait, until, render, textLines, html, extras}) => {
     const target = row();
     if (!target) return null;
     const bodies = () => {
@@ -7,17 +7,21 @@ async ({action, id, args, list, pane, row, chrome, visible, button, label, bodyS
         return [...root.querySelectorAll(bodySelector)].filter(el => visible(el)
             && !el.parentElement.closest(bodySelector));
     };
+    const extra = () => extras(pane(), bodies(), {chrome, textLines, bodySelector});
     const attachments = () => {
         const selector = '[data-attachment-id],[data-attachmentid],[data-app-section=Attachment],'
             + '[data-app-section=Attachments] [role=listitem],[aria-label^="Attachments" i] [role=listitem],'
             + '[aria-label^="Bifogade filer" i] [role=listitem], [role=group][aria-label*="attachment" i],'
             + '[role=group][aria-label*="bifogad" i]';
-        return chrome(pane(), selector).filter(el => !el.parentElement.closest(selector)).map(el => {
-            const lines = el.innerText.split(/\n/).map(s => s.trim());
+        const marked = chrome(pane(), selector).filter(el => !el.parentElement.closest(selector));
+        const cards = extra().cards().filter(el => !marked.some(m => m.contains(el) || el.contains(m)));
+        return [...marked, ...cards].map(el => {
+            const lines = textLines(el);
             const name = el.getAttribute("data-filename") || el.querySelector('[download]')?.download
                 || lines.find(s => /\.\w{1,10}$/.test(s)) || lines[0];
-            const size = el.innerText.match(/(\d+(?:[.,]\d+)?)\s*(B|KB|MB)\b/i);
-            const bytes = size ? Math.round(Number(size[1].replace(",",".")) * ({B:1,KB:1000,MB:1000000})[size[2].toUpperCase()]) : 0;
+            const size = el.innerText.match(/(\d+(?:[.,]\d+)?)\s*(B|bytes|octets|KB|Ko|MB|Mo)\b/i);
+            const unit = {k:1000, m:1000000}[size?.[2][0].toLowerCase()] || 1;
+            const bytes = size ? Math.round(Number(size[1].replace(",",".")) * unit) : 0;
             return {el, name, size:bytes};
         }).filter(f => f.name);
     };
@@ -26,16 +30,17 @@ async ({action, id, args, list, pane, row, chrome, visible, button, label, bodyS
         const file = original?.files[args];
         if (original?.id !== id || !file || !original.body.isConnected
             || !attachments().some(f => f.el === file.el && f.name === file.name)) return null;
-        const save = /^(download|ladda ned|ladda ner|hämta)(?:$| \()/i;
-        let item = button(file.el,save) || chrome(file.el, 'a[download]')[0];
+        const save = /^(download|ladda ned|ladda ner|hämta|télécharger)(?:$| \()/i;
+        const saver = root => button(root, save) || chrome(root, 'a[download],a[role=menuitem]').find(el => save.test(label(el)));
+        let item = saver(file.el) || chrome(file.el, 'a[download]')[0];
         if (!item) {
             const menu = button(file.el, /more actions|attachment options|fler åtgärder|alternativ|more options/i)
-                || chrome(file.el,'[aria-haspopup=menu]')[0];
+                || chrome(file.el,'[aria-haspopup=menu],[aria-haspopup=true],button[aria-expanded]')[0];
             if (!menu) return null;
             const old = new Set(chrome(document,'[role=menu]'));
             menu.click();
             item = await until(() => chrome(document,'[role=menu]').filter(el => !old.has(el))
-                .map(el => button(el,save)).find(Boolean));
+                .map(saver).find(Boolean));
         }
         if (!item || !file.el.isConnected) return null;
         item.click();
@@ -57,6 +62,13 @@ async ({action, id, args, list, pane, row, chrome, visible, button, label, bodyS
     }, 55);
     if (!loaded) return null;
     await wait(180);
+    // Attachments and the quoted exchange can follow the body. Wait until the pane stops growing.
+    for (let still = 0, before = -1, i = 0; still < 5 && i < 25; i++) {
+        const now = pane()?.innerText.length ?? 0;
+        still = now === before ? still + 1 : 0;
+        before = now;
+        await wait();
+    }
     // Outlook folds quoted replies behind a button that is only an ellipsis, sometimes inside the body.
     const history = el => {
         if (el.matches(':disabled,[aria-haspopup]:not([aria-haspopup=false]),a,a *,[aria-expanded=true]')) return false;
@@ -64,7 +76,7 @@ async ({action, id, args, list, pane, row, chrome, visible, button, label, bodyS
         return /\b(message history|trimmed content|quoted text|historique (?:des|du) messages?|meddelandehistorik)\b/i.test(name) && !/^(hide|masquer|dölj)\b/i.test(name)
             || (/^(?:\.{3}|…|[·•⋯]{1,3})$/.test(text) && !/\b(actions?|options?|åtgärder|alternativ)\b/i.test(name));
     };
-    const folded = () => bodies().flatMap(body => [...body.querySelectorAll('button,[role=button]')])
+    const folded = () => [...bodies(), ...extra().quotes()].flatMap(body => [...body.querySelectorAll('button,[role=button]')])
         .concat(chrome(pane(), 'button,[role=button]')).filter(el => visible(el) && history(el));
     const collapsed = () => chrome(pane(), '[aria-expanded=false],button,[role=button]').filter(el =>
         /^(expand (?:this )?(?:message|conversation)|show (?:previous|more) messages|visa (?:tidigare|fler) meddelanden|expandera (?:meddelande|konversation))\b/i.test(label(el))
@@ -75,7 +87,7 @@ async ({action, id, args, list, pane, row, chrome, visible, button, label, bodyS
         for (let round = 0; round < 4; round++) {
             const controls = [...new Set([...collapsed(), ...folded()])].filter(el => !opened.has(el)).slice(0, 40);
             if (!controls.length) break;
-            const size = () => bodies().reduce((sum, el) => sum + el.innerText.length + 1, 0);
+            const size = () => [...bodies(), ...extra().quotes()].reduce((sum, el) => sum + el.innerText.length + 1, 0);
             const shown = size();
             for (const control of controls) {
                 opened.add(control);
@@ -85,7 +97,9 @@ async ({action, id, args, list, pane, row, chrome, visible, button, label, bodyS
             await wait(180);
         }
     }
-    const parts = bodies();
+    const quotes = extra().quotes();
+    const parts = [...bodies(), ...quotes].sort((a, b) =>
+        a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
     if (!parts.length || !row() || (row().matches('[aria-selected=false]') && !selected)) return null;
     const files = attachments();
     list.rustyOutlookOpened = {id, body:parts[0], files};
@@ -96,6 +110,7 @@ async ({action, id, args, list, pane, row, chrome, visible, button, label, bodyS
 
     const invitation = !!button(pane(), /^(accept|tentative|decline|rsvp|acceptera|preliminär|avböj|osa)\b/i);
     const header = part => {
+        if (quotes.includes(part)) return "";
         const item = part.closest('[data-app-section=ConversationItem],[data-app-section=MailReadComposeItem],article,[role=listitem]');
         const el = chrome(item, '[data-app-section=MessageHeader],[data-sender-email],header')[0];
         return el ? textLines(el).join(" · ").slice(0, 300) : "";

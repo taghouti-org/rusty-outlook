@@ -85,6 +85,11 @@ pub fn t(key: &str) -> &str {
         "Undo send" => "Ångra sändning",
         "Off" => "Av",
         "Done" => "Klar",
+        "Something missing in the open message?" => "Saknas något i det öppna meddelandet?",
+        "Save layout report" => "Spara layoutrapport",
+        "The report describes the page layout. Words, names and addresses are masked. It stays on this device." => {
+            "Rapporten beskriver sidans layout. Ord, namn och adresser maskeras. Den stannar på den här enheten."
+        }
         "Show as HTML" => "Visa som HTML",
         "Show as text" => "Visa som text",
         "Text can be selected and copied" => "Text kan markeras och kopieras",

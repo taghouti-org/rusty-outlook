@@ -421,6 +421,7 @@ impl Demo {
             | Request::Show(_)
             | Request::Render(_)
             | Request::Draw { .. }
+            | Request::LayoutReport(_)
             | Request::Back
             | Request::Sort(_)
             | Request::ConfirmSend => {

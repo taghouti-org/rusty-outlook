@@ -109,6 +109,20 @@ impl Outlook {
                         self.mcp_settings(ui);
                         ui.separator();
                     }
+                    if !self.demo && self.detail.is_some() {
+                        ui.label(label(t("Something missing in the open message?")));
+                        ui.label(muted(t("The report describes the page layout. Words, names and addresses are masked. It stays on this device.")));
+                        if ui
+                            .add_enabled(self.busy.is_none(), Button::new(t("Save layout report")))
+                            .clicked()
+                        {
+                            match config_dir() {
+                                Ok(dir) => self.request(super::Request::LayoutReport(dir.join("layout-report.txt"))),
+                                Err(error) => self.error = Some(error.to_string()),
+                            }
+                        }
+                        ui.separator();
+                    }
                     ui.label(label(t("Desktop")));
                     ui.checkbox(&mut self.prefs.notifications, t("Notify me about new mail"));
                     ui.checkbox(&mut self.prefs.tray, t("Show the system tray icon"));

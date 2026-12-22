@@ -275,6 +275,17 @@ impl OutlookSession {
         Ok(Reply::Messages(page, next.is_some()))
     }
 
+    /// Describes the open page with every private word masked, for fixing layout changes.
+    fn layout_report(&mut self) -> Result<String> {
+        let script = format!(
+            "({})({})",
+            include_str!("outlook/structure.js"),
+            include_str!("outlook/extras.js")
+        );
+        let report = self.mail()?.evaluate(&script)?;
+        Ok(report.as_str().context("Open a message first.")?.to_owned())
+    }
+
     fn select_mail(
         &mut self,
         folder: &Folder,
@@ -725,6 +736,11 @@ impl OutlookSession {
                 };
                 self.html = html;
                 Ok(Reply::Drawn(id, drawn))
+            }
+            Request::LayoutReport(path) => {
+                let report = self.layout_report()?;
+                std::fs::write(&path, report)?;
+                Ok(Reply::Downloaded(path))
             }
             Request::Change(id, change) => {
                 self.change(&id, &change)?;

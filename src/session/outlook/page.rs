@@ -426,8 +426,12 @@ impl Page {
             "open" | "expand" => include_str!("html.js"),
             _ => "null",
         };
+        let extras = match action {
+            "open" | "inspect" | "expand" | "download" => include_str!("extras.js"),
+            _ => "null",
+        };
         let expression = format!(
-            "({})({},{},{},{args},{handler},{content},{html})",
+            "({})({},{},{},{args},{handler},{content},{html},{extras})",
             script,
             json!(action),
             json!(id),

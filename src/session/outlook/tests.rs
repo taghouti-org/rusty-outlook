@@ -712,6 +712,7 @@ fn drawn_exchange(session: &mut OutlookSession, id: &str) -> Result<()> {
             image::save_buffer(path, &bytes, width, height, image::ColorType::Rgba8)?;
         }
     }
+    quoted_block_and_file_card(session, id)?;
     let other = Request::Draw {
         id: "other".into(),
         width: 700,
@@ -723,6 +724,72 @@ fn drawn_exchange(session: &mut OutlookSession, id: &str) -> Result<()> {
         r#"{const pane = document.querySelector('[data-app-section="MailReadCompose"]'); pane.replaceChildren(...pane.fixture); true}"#,
     )?;
     session.perform(Request::Open(id.into()))?;
+    Ok(())
+}
+
+// Outlook on the web shows the quoted exchange below the reply buttons, outside the message
+// body, and attachments as unmarked cards. Both appear a moment after the body.
+fn quoted_block_and_file_card(session: &mut OutlookSession, id: &str) -> Result<()> {
+    session.page()?.evaluate(r#"{
+        const pane = document.querySelector('[data-app-section="MailReadCompose"]');
+        pane.innerHTML = `
+          <div><div>Bo Example</div><div>To: Ada Example</div></div>
+          <div id="card"></div>
+          <div id="UniqueMessageBody_8"><p>Hello, see notes.txt 12 KB and the plan.</p></div>
+          <div><button onclick="document.title='bad'">OK for me.</button><button onclick="document.title='bad'">I confirm.</button></div>
+          <div><button>Reply</button><button>Reply all</button><button>Forward</button></div>
+          <div id="quote"></div>`;
+        setTimeout(() => {
+            pane.querySelector('#card').innerHTML = `<div tabindex="0"><i>\uE8A5</i><div><div>Estimated sizing.xlsx</div><div>12 KB</div></div>
+                <button aria-expanded="false" id="chevron">\uE70D</button></div>`;
+            pane.querySelector('#chevron').onclick = () => document.body.insertAdjacentHTML('beforeend',
+                '<div role="menu" class="fileMenu"><button role="menuitem">Preview</button><a role="menuitem" download="Estimated sizing.xlsx" href="data:text/plain,sheet" onclick="this.parentElement.remove()">Download</a></div>');
+            pane.querySelector('#quote').innerHTML = `<div><div style="border-left:1px solid #888"><div><b>From:</b> Mo Example &lt;mo@example.org&gt;<br><b>Sent:</b> Tuesday, December 22, 2026 10:42<br><b>To:</b> Bo Example<br><b>Subject:</b> RE: Plan</div>
+                <p>Second mail in the exchange</p>
+                <div><b>De :</b> Lin Example<br><b>Envoyé :</b> lundi<p>First mail in the exchange</p></div></div></div>`;
+        }, 350);
+        true
+    }"#)?;
+    let Reply::Opened(detail) = session.perform(Request::Open(id.into()))? else {
+        panic!()
+    };
+    assert!(detail.text.starts_with("Hello"));
+    for (part, count) in [
+        ("Second mail", 1),
+        ("First mail", 1),
+        ("Reply all", 0),
+        ("I confirm", 0),
+    ] {
+        assert_eq!(detail.text.matches(part).count(), count, "{part}");
+    }
+    let copy = &session.html.as_ref().unwrap().1;
+    assert!(copy.contains("First mail") && !copy.contains("I confirm"));
+    let files: Vec<_> = detail
+        .attachments
+        .iter()
+        .map(|f| (f.name.as_str(), f.size))
+        .collect();
+    assert_eq!(files, [("Estimated sizing.xlsx", 12000)]);
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("saved.xlsx");
+    session.perform(Request::Download {
+        message: id.into(),
+        file: detail.attachments[0].id.clone(),
+        path: path.clone(),
+    })?;
+    assert_eq!(std::fs::read_to_string(path)?, "sheet");
+    let report = session.layout_report()?;
+    assert!(report.contains("FILES 1") && report.contains("QUOTES 1"));
+    for private in [
+        "Estimated",
+        "Hello",
+        "Mo ",
+        "example",
+        "Plan",
+        "Second mail",
+    ] {
+        assert!(!report.contains(private), "{private} is in the report");
+    }
     Ok(())
 }
 
@@ -1080,40 +1147,5 @@ fn calendar_actions(s: &mut OutlookSession, date: NaiveDate) -> Result<()> {
         assert_eq!(s.page()?.evaluate("document.title")?, "");
         s.perform(Request::Back)?;
     }
-    Ok(())
-}
-
-// Records the masked structure of the real Outlook page when its layout changes:
-// RUSTY_OUTLOOK_LAYOUT=/tmp/layout.txt cargo test --release layout_report -- --ignored
-// Quit the app first. Only conversations that are already read are opened.
-#[test]
-#[ignore = "requires a saved sign-in and RUSTY_OUTLOOK_LAYOUT"]
-fn layout_report() -> Result<()> {
-    let Some(output) = std::env::var_os("RUSTY_OUTLOOK_LAYOUT") else {
-        return Ok(());
-    };
-    let mut session = OutlookSession::connect(
-        Settings::stored(),
-        true,
-        || (),
-        Arc::new(AtomicBool::new(false)),
-    )?;
-    let Reply::Messages(page, _) = session.list(Folder::Inbox, String::new(), None, None)? else {
-        panic!()
-    };
-    let structure = format!("({})()", include_str!("structure.js"));
-    let mut report = String::new();
-    for message in page.items.iter().filter(|m| m.is_read).take(4) {
-        let result = session.page()?.read("open", &message.id)?;
-        std::thread::sleep(Duration::from_secs(1));
-        let outline = session.page()?.evaluate(&structure)?;
-        report += &format!(
-            "==== {} expandable={}\n{}\n",
-            result["state"],
-            result["expandable"],
-            outline.as_str().unwrap_or("no outline")
-        );
-    }
-    std::fs::write(output, report)?;
     Ok(())
 }

@@ -1,4 +1,4 @@
-async (action, id, workOrigin, args, handler, content, html) => {
+async (action, id, workOrigin, args, handler, content, html, extras) => {
     const origins = [
         workOrigin, "https://outlook.office365.com",
         "https://outlook.cloud.microsoft", "https://outlook.live.com"
@@ -125,7 +125,7 @@ async (action, id, workOrigin, args, handler, content, html) => {
         const pane = () => chrome(document, '[data-app-section="MailReadCompose"], [data-app-section="ReadingPane"], #ReadingPaneContainerId')[0];
         return handler({action, id, args, list, pane, row, rows, key, read, confirmedRead, flagged, pinned, categories,
             visible, chrome, label, button, bodySelector, wait, until, tabs, activeTab, folders, folderRoot,
-            account, textLines, html, render:parts => content(parts, visible, chrome, label)});
+            account, textLines, html, extras, render:parts => content(parts, visible, chrome, label)});
     }
 
     if (action==="watch" && (scroll?.scrollTop>2 || list.closest('[aria-busy=true]') || chrome(list,'[role=progressbar]').length)) return null;
@@ -152,7 +152,8 @@ async (action, id, workOrigin, args, handler, content, html) => {
             id, subject, displayedTime, from: person, bodyPreview: lines.join(" "), pinned:pinned(row), categories:categories(row), size,
             receivedDateTime: Number.isFinite(Date.parse(timestamp)) ? new Date(timestamp).toISOString() : null,
             isRead: read(row), isDraft: row.matches('[data-is-draft=true]') || /^(draft|utkast)\b/i.test(description),
-            hasAttachments: !!row.querySelector('[data-icon-name="Attach"], [data-icon-name="AttachRegular"]'),
+            hasAttachments: !!row.querySelector('[data-icon-name="Attach"], [data-icon-name="AttachRegular"]')
+                || /\b(?:has attachments?|har bifogade filer|contient des pièces jointes)\b/i.test(description),
             flag: flagged(row) ? {flagStatus: "flagged"} : null
         });
     }
