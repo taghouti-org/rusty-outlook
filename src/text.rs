@@ -85,6 +85,12 @@ pub fn t(key: &str) -> &str {
         "Undo send" => "Ångra sändning",
         "Off" => "Av",
         "Done" => "Klar",
+        "Show as HTML" => "Visa som HTML",
+        "Show as text" => "Visa som text",
+        "Text can be selected and copied" => "Text kan markeras och kopieras",
+        "This exchange is very long. Choose Show as text to read the rest." => {
+            "Konversationen är mycket lång. Välj Visa som text för att läsa resten."
+        }
         "Show the system tray icon" => "Visa ikonen i meddelandefältet",
         "Keep running in the tray when I close the window" => {
             "Fortsätt köra i meddelandefältet när jag stänger fönstret"

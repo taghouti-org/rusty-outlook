@@ -275,6 +275,18 @@ pub struct Detail {
     pub invitation: bool,
     pub read: Option<bool>,
     pub attachments: Vec<Attachment>,
+    /// "To: …" and "Cc: …" as Outlook shows them.
+    pub recipients: Vec<String>,
+    /// The browser can draw this message as HTML.
+    #[serde(skip)]
+    pub html: bool,
+    #[serde(skip)]
+    pub drawn: Option<crate::view::Document>,
+    /// The last pane width that was requested, so a failure isn't retried forever.
+    #[serde(skip)]
+    pub asked: u32,
+    #[serde(skip)]
+    pub plain: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]

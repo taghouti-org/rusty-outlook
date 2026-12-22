@@ -1,4 +1,4 @@
-async ({action, id, args, list, pane, row, chrome, visible, button, label, bodySelector, read, confirmedRead, wait, until, render}) => {
+async ({action, id, args, list, pane, row, chrome, visible, button, label, bodySelector, read, confirmedRead, wait, until, render, textLines, html}) => {
     const target = row();
     if (!target) return null;
     const bodies = () => {
@@ -57,15 +57,33 @@ async ({action, id, args, list, pane, row, chrome, visible, button, label, bodyS
     }, 55);
     if (!loaded) return null;
     await wait(180);
+    // Outlook folds quoted replies behind a button that is only an ellipsis, sometimes inside the body.
+    const history = el => {
+        if (el.matches(':disabled,[aria-haspopup]:not([aria-haspopup=false]),a,a *,[aria-expanded=true]')) return false;
+        const name = label(el), text = textLines(el).join("");
+        return /\b(message history|trimmed content|quoted text|historique (?:des|du) messages?|meddelandehistorik)\b/i.test(name) && !/^(hide|masquer|dölj)\b/i.test(name)
+            || (/^(?:\.{3}|…|[·•⋯]{1,3})$/.test(text) && !/\b(actions?|options?|åtgärder|alternativ)\b/i.test(name));
+    };
+    const folded = () => bodies().flatMap(body => [...body.querySelectorAll('button,[role=button]')])
+        .concat(chrome(pane(), 'button,[role=button]')).filter(el => visible(el) && history(el));
     const collapsed = () => chrome(pane(), '[aria-expanded=false],button,[role=button]').filter(el =>
         /^(expand (?:this )?(?:message|conversation)|show (?:previous|more) messages|visa (?:tidigare|fler) meddelanden|expandera (?:meddelande|konversation))\b/i.test(label(el))
         || el.matches('[aria-expanded=false][data-app-section=MessageHeader],[aria-expanded=false][data-app-section=ConversationItem]'));
-    if (action === "expand") {
-        for (const control of collapsed().slice(0, 40)) {
-            if (control.isConnected && !control.matches('[aria-expanded=true]') && row() === target) control.click();
+    if (action !== "inspect") {
+        // Opening an earlier message can reveal its own folded history.
+        const opened = new Set();
+        for (let round = 0; round < 4; round++) {
+            const controls = [...new Set([...collapsed(), ...folded()])].filter(el => !opened.has(el)).slice(0, 40);
+            if (!controls.length) break;
+            const size = () => bodies().reduce((sum, el) => sum + el.innerText.length + 1, 0);
+            const shown = size();
+            for (const control of controls) {
+                opened.add(control);
+                if (control.isConnected && !control.matches('[aria-expanded=true]') && row() === target) control.click();
+            }
+            await until(() => size() > shown, 15);
+            await wait(180);
         }
-        await until(() => bodies().length > loaded.length, 20);
-        await wait(180);
     }
     const parts = bodies();
     if (!parts.length || !row() || (row().matches('[aria-selected=false]') && !selected)) return null;
@@ -77,6 +95,18 @@ async ({action, id, args, list, pane, row, chrome, visible, button, label, bodyS
         attachments:files.map(({name,size})=>({name,size}))};
 
     const invitation = !!button(pane(), /^(accept|tentative|decline|rsvp|acceptera|preliminär|avböj|osa)\b/i);
-    return {state:"opened", text, invitation, expandable:collapsed().length > 0, content:render(parts), read:read(row()),
+    const header = part => {
+        const item = part.closest('[data-app-section=ConversationItem],[data-app-section=MailReadComposeItem],article,[role=listitem]');
+        const el = chrome(item, '[data-app-section=MessageHeader],[data-sender-email],header')[0];
+        return el ? textLines(el).join(" · ").slice(0, 300) : "";
+    };
+    // The innermost line that starts with a recipient label, above the first message.
+    const recipients = [/^(to|à|till)\s*:/i, /^(cc|kopia)\s*:/i].flatMap(pattern => {
+        const lines = chrome(pane(), "div,span").filter(el => pattern.test(el.innerText.trim())
+            && el.compareDocumentPosition(parts[0]) & Node.DOCUMENT_POSITION_FOLLOWING && !el.contains(parts[0]));
+        const line = lines.filter(el => !/^[^:]*:\s*$/.test(el.innerText)).at(-1);
+        return line ? [textLines(line).join(" ").replace(/\s+/g, " ").slice(0, 2000)] : [];
+    });
+    return {state:"opened", text, recipients, html:await html(parts, header), invitation, expandable:collapsed().length > 0, content:render(parts), read:read(row()),
         attachments:files.map(({name,size},index) => ({id:String(index), name,size}))};
 }

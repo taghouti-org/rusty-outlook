@@ -61,6 +61,8 @@ pub struct OutlookSession {
     live: sync::Live,
     cache: Option<Box<Snapshot>>,
     references: std::collections::VecDeque<agent::Reference>,
+    /// The open message as HTML, kept to redraw it at another width.
+    html: Option<(String, String)>,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -87,6 +89,7 @@ impl OutlookSession {
             live: Default::default(),
             cache: None,
             references: Default::default(),
+            html: None,
             cancelled,
         };
         let url = session.url("mail", "inbox");
@@ -122,6 +125,7 @@ impl OutlookSession {
         self.page = None;
         self.live = Default::default();
         self.references.clear();
+        self.html = None;
         self.query.clear();
         self.composing = false;
         self.calendar_week = None;
@@ -691,11 +695,17 @@ impl OutlookSession {
                 Ok(Reply::FolderCreated(Folder::Custom(name)))
             }
             Request::Open(id) | Request::Expand(id) => {
-                let data = self
+                let mut data = self
                     .mail()?
                     .read(if expand { "expand" } else { "open" }, &id)?;
                 ensure!(data["state"] == "opened", "This conversation is unavailable in the reading pane. Refresh or open Outlook.");
+                let html = data["html"].take();
                 let mut detail: Detail = serde_json::from_value(data)?;
+                self.html = html
+                    .as_str()
+                    .filter(|html| !html.is_empty())
+                    .map(|html| (id.clone(), html.to_owned()));
+                detail.html = self.html.is_some() && self.page()?.hidden();
                 // Outlook may defer marking a message read until the selection changes.
                 // Keep the opened body available even when the change cannot be confirmed.
                 if detail.read == Some(false) {
@@ -703,6 +713,18 @@ impl OutlookSession {
                 }
                 detail.id = id;
                 Ok(Reply::Opened(detail))
+            }
+            Request::Draw { id, width, scale } => {
+                let html = self.html.take().filter(|(open, _)| *open == id);
+                // The simplified text stays on screen when drawing fails.
+                let drawn = match (&html, &mut self.page) {
+                    (Some((_, html)), Some(page)) => page
+                        .draw(html, width.clamp(320, 2000), scale.clamp(1., 2.))
+                        .ok(),
+                    _ => None,
+                };
+                self.html = html;
+                Ok(Reply::Drawn(id, drawn))
             }
             Request::Change(id, change) => {
                 self.change(&id, &change)?;

@@ -1,4 +1,4 @@
-async (action, id, workOrigin, args, handler, content) => {
+async (action, id, workOrigin, args, handler, content, html) => {
     const origins = [
         workOrigin, "https://outlook.office365.com",
         "https://outlook.cloud.microsoft", "https://outlook.live.com"
@@ -125,7 +125,7 @@ async (action, id, workOrigin, args, handler, content) => {
         const pane = () => chrome(document, '[data-app-section="MailReadCompose"], [data-app-section="ReadingPane"], #ReadingPaneContainerId')[0];
         return handler({action, id, args, list, pane, row, rows, key, read, confirmedRead, flagged, pinned, categories,
             visible, chrome, label, button, bodySelector, wait, until, tabs, activeTab, folders, folderRoot,
-            account, render:parts => content(parts, visible, chrome, label)});
+            account, textLines, html, render:parts => content(parts, visible, chrome, label)});
     }
 
     if (action==="watch" && (scroll?.scrollTop>2 || list.closest('[aria-busy=true]') || chrome(list,'[role=progressbar]').length)) return null;

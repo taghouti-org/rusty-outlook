@@ -521,8 +521,11 @@ fn mailbox_actions(session: &mut OutlookSession) -> Result<()> {
             .count(),
         1
     );
-    assert!(detail.expandable);
     assert!(!detail.invitation);
+    assert!(
+        detail.text.contains("Previous reply"),
+        "the whole exchange opens at once"
+    );
     let Reply::Opened(detail) = session.perform(Request::Expand(id.clone()))? else {
         panic!()
     };
@@ -535,6 +538,7 @@ fn mailbox_actions(session: &mut OutlookSession) -> Result<()> {
     assert!(detail.text.contains("Previous reply"));
     assert_eq!(detail.attachments.len(), 1);
     assert_eq!(detail.attachments[0].name, "file.txt");
+    drawn_exchange(session, &id)?;
     session.perform(Request::Show(View::Original(id.clone())))?;
     let image = frame(session)?;
     assert!(image.pixels.width() > 100 && image.pixels.height() < 680);
@@ -649,6 +653,76 @@ fn mailbox_actions(session: &mut OutlookSession) -> Result<()> {
         session.perform(Request::Change(id.clone(), Change::Move(to)))?;
         assert_eq!(session.page()?.read("status", "")?["account"], expected);
     }
+    Ok(())
+}
+
+fn drawn_exchange(session: &mut OutlookSession, id: &str) -> Result<()> {
+    session.page()?.evaluate(r#"{
+        const pane = document.querySelector('[data-app-section="MailReadCompose"]');
+        pane.fixture = [...pane.childNodes];
+        pane.replaceChildren();
+        pane.insertAdjacentHTML('beforeend', `
+          <div class="head"><div><span>To:</span> <span>Ada Example; Lin Example</span></div><div>Cc: Pat Example; +2 others</div>
+            <button aria-label="More actions" aria-haspopup="menu" onclick="document.body.replaceChildren()">…</button></div>
+          <div id="UniqueMessageBody_7" style="font-family:sans-serif;font-size:15px">
+            <table style="width:100%;background:rgb(235,228,110);border:2px solid #333"><tr><td><b style="color:red">CAUTION:</b> External sender.</td></tr></table>
+            <p>Hello Ada, is this counted? <a href="https://example.org/doc" onclick="document.title='bad'">Document</a></p>
+            <script>document.title='bad'<\/script><p style="display:none">hidden preheader</p>
+            <div role="button" aria-label="Show message history" onclick="this.nextElementSibling.hidden=false;this.remove()">…</div>
+            <blockquote hidden style="border-left:3px solid #0f6cbd;padding-left:12px"><b>From:</b> Ada Example<p>Second mail of the exchange</p>
+              <button onclick="this.nextElementSibling.hidden=false;this.remove()">...</button>
+              <div hidden>First mail of the exchange</div></blockquote>
+          </div>`);
+        true
+    }"#)?;
+    let Reply::Opened(detail) = session.perform(Request::Open(id.into()))? else {
+        panic!()
+    };
+    assert!(detail.html);
+    assert!(detail.text.contains("Second mail") && detail.text.contains("First mail"));
+    assert_eq!(
+        detail.recipients,
+        ["To: Ada Example; Lin Example", "Cc: Pat Example; +2 others"]
+    );
+    let copy = session.html.clone().unwrap().1;
+    for gone in ["<script>", "onclick", "hidden preheader", "<button"] {
+        assert!(!copy.contains(gone), "{gone} was copied");
+    }
+    for (width, scale) in [(700, 1.), (420, 2.)] {
+        let draw = Request::Draw {
+            id: id.into(),
+            width,
+            scale,
+        };
+        let Reply::Drawn(_, Some(mut document)) = session.perform(draw)? else {
+            panic!("the message was not drawn")
+        };
+        assert_eq!(document.width, width);
+        assert_eq!(document.links.len(), 1);
+        assert_eq!(document.links[0].url, "https://example.org/doc");
+        let image = document.tiles[0].pixels.take().unwrap();
+        assert_eq!(image.width(), (width as f32 * scale) as usize);
+        assert!(image
+            .pixels
+            .iter()
+            .any(|p| p.to_array() == [235, 228, 110, 255]));
+        if let Some(path) = std::env::var_os("RUSTY_OUTLOOK_DRAWN_SCREENSHOT") {
+            let bytes: Vec<_> = image.pixels.iter().flat_map(|p| p.to_array()).collect();
+            let [width, height] = image.size.map(|v| v as u32);
+            image::save_buffer(path, &bytes, width, height, image::ColorType::Rgba8)?;
+        }
+    }
+    let other = Request::Draw {
+        id: "other".into(),
+        width: 700,
+        scale: 1.,
+    };
+    assert!(matches!(session.perform(other)?, Reply::Drawn(_, None)));
+    assert_eq!(session.page()?.read("status", "")?["state"], "mail");
+    session.page()?.evaluate(
+        r#"{const pane = document.querySelector('[data-app-section="MailReadCompose"]'); pane.replaceChildren(...pane.fixture); true}"#,
+    )?;
+    session.perform(Request::Open(id.into()))?;
     Ok(())
 }
 

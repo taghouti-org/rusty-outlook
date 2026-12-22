@@ -457,6 +457,20 @@ impl Outlook {
                         {
                             next = Some(Request::Show(View::Original(msg.id.clone())));
                         }
+                        if detail.drawn.is_some() {
+                            let caption = if detail.plain {
+                                "Show as HTML"
+                            } else {
+                                "Show as text"
+                            };
+                            if ui
+                                .button(t(caption))
+                                .on_hover_text(t("Text can be selected and copied"))
+                                .clicked()
+                            {
+                                detail.plain = !detail.plain;
+                            }
+                        }
                         if detail.invitation
                             && ui
                                 .add_enabled(idle, primary(t("Respond to invitation")))
@@ -505,6 +519,12 @@ impl Outlook {
                             .on_hover_text(text);
                     }
                 }
+                if msg.to_recipients.is_empty() {
+                    for line in &detail.recipients {
+                        ui.add(Label::new(muted(line)).truncate())
+                            .on_hover_text(line);
+                    }
+                }
                 if !detail.attachments.is_empty() {
                     ui.add_space(4.);
                     ui.horizontal_wrapped(|ui| {
@@ -549,11 +569,69 @@ impl Outlook {
                 {
                     next = Some(Request::Expand(msg.id.clone()));
                 }
-                message_body(ui, detail);
+                let width = ui.available_width() as u32;
+                if detail.html
+                    && idle
+                    && next.is_none()
+                    && detail.asked.abs_diff(width) > 8
+                    && !ui.input(|i| i.pointer.any_down())
+                {
+                    detail.asked = width;
+                    next = Some(Request::Draw {
+                        id: detail.id.clone(),
+                        width,
+                        scale: ui.ctx().pixels_per_point(),
+                    });
+                }
+                match &mut detail.drawn {
+                    Some(document) if !detail.plain => drawn_message(ui, document),
+                    _ => message_body(ui, detail),
+                }
             });
         if let Some(request) = next {
             self.request(request);
         }
+    }
+}
+
+fn drawn_message(ui: &mut Ui, document: &mut crate::view::Document) {
+    let origin = ui.cursor().min;
+    let zoom = (ui.available_width() / document.width as f32).min(1.);
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.;
+        for tile in &mut document.tiles {
+            if let Some(pixels) = tile.pixels.take() {
+                tile.texture = Some(ui.ctx().load_texture(
+                    "message",
+                    pixels,
+                    TextureOptions::LINEAR,
+                ));
+            }
+            if let Some(texture) = &tile.texture {
+                let [width, height] = tile.size.map(|v| v as f32 * zoom);
+                ui.add(Image::new(texture).fit_to_exact_size(vec2(width, height)));
+            }
+        }
+    });
+    for (index, link) in document.links.iter().enumerate() {
+        let [x, y, width, height] = link.area.map(|v| v * zoom);
+        let area = Rect::from_min_size(origin + vec2(x, y), vec2(width, height));
+        if !ui.is_rect_visible(area) {
+            continue;
+        }
+        let response = ui
+            .interact(area, ui.id().with(("link", index)), Sense::click())
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text(&link.url);
+        if response.clicked() {
+            ui.ctx().open_url(OpenUrl::new_tab(&link.url));
+        }
+    }
+    if document.truncated {
+        ui.add_space(8.);
+        ui.label(muted(t(
+            "This exchange is very long. Choose Show as text to read the rest.",
+        )));
     }
 }
 

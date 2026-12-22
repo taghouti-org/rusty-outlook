@@ -84,3 +84,23 @@ pub struct Frame {
     pub pixels: ColorImage,
     pub copied: Option<String>,
 }
+
+/// A message drawn as HTML by the browser, cut into tiles so tall ones fit in textures.
+pub struct Document {
+    pub width: u32,
+    pub tiles: Vec<Tile>,
+    pub links: Vec<Link>,
+    pub truncated: bool,
+}
+
+pub struct Tile {
+    pub size: [u32; 2],
+    pub pixels: Option<ColorImage>,
+    pub texture: Option<eframe::egui::TextureHandle>,
+}
+
+#[derive(serde::Deserialize)]
+pub struct Link {
+    pub area: [f32; 4],
+    pub url: String,
+}

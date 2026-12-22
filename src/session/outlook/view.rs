@@ -1,6 +1,6 @@
 use super::*;
 use crate::view::{Frame, Input, Pointer, Update, View};
-use eframe::egui::{ColorImage, Key, Modifiers};
+use eframe::egui::{Key, Modifiers};
 use serde_json::Value;
 
 pub(super) struct Embedded {
@@ -206,16 +206,7 @@ impl Embedded {
             return Ok(None);
         }
         self.last = bounds;
-        let bytes = base64::engine::general_purpose::STANDARD.decode(
-            data["data"]
-                .as_str()
-                .context("No Outlook content to display.")?,
-        )?;
-        let image = eframe::icon_data::from_png_bytes(&bytes)?;
-        let pixels = ColorImage::from_rgba_unmultiplied(
-            [image.width as usize, image.height as usize],
-            &image.rgba,
-        );
+        let pixels = page::decode_png(&data)?;
         Ok(Some(Frame { pixels, copied }))
     }
 }

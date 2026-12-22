@@ -816,3 +816,52 @@ fn dragging_from_the_middle_moves_the_event_by_the_distance_dragged() {
     assert_eq!(form.end, "12:00");
     assert_eq!(form.date, app.date.to_string());
 }
+
+#[test]
+fn a_drawn_message_replaces_the_text_and_can_switch_back() {
+    use crate::view::{Document, Link, Tile};
+    let ctx = egui::Context::default();
+    let mut app = Outlook::new(&ctx, Launch::Demo);
+    finish(&mut app);
+    let input = || egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1300., 900.),
+        )),
+        ..Default::default()
+    };
+    let id = {
+        let detail = app.detail.as_mut().unwrap();
+        detail.content.clear();
+        detail.text = "plain body".into();
+        detail.recipients = vec!["To: Ada Example".into()];
+        detail.id.clone()
+    };
+    let output = ctx.run(input(), |ctx| app.inbox(ctx));
+    assert!(visible(&output, "plain body"));
+    let document = || Document {
+        width: 400,
+        tiles: vec![Tile {
+            size: [400, 300],
+            pixels: Some(egui::ColorImage::new([400, 300], egui::Color32::RED)),
+            texture: None,
+        }],
+        links: vec![Link {
+            area: [0., 0., 50., 10.],
+            url: "https://example.org/".into(),
+        }],
+        truncated: false,
+    };
+    app.apply(Reply::Drawn("another message".into(), Some(document())));
+    assert!(app.detail.as_ref().unwrap().drawn.is_none());
+    app.apply(Reply::Drawn(id.clone(), Some(document())));
+    // A later failure keeps the picture that is already there.
+    app.apply(Reply::Drawn(id, None));
+    let output = ctx.run(input(), |ctx| app.inbox(ctx));
+    assert!(!visible(&output, "plain body"));
+    let detail = app.detail.as_mut().unwrap();
+    assert!(detail.drawn.as_ref().unwrap().tiles[0].texture.is_some());
+    detail.plain = true;
+    let output = ctx.run(input(), |ctx| app.inbox(ctx));
+    assert!(visible(&output, "plain body"));
+}

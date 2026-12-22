@@ -420,6 +420,7 @@ impl Demo {
             | Request::Schedule(_)
             | Request::Show(_)
             | Request::Render(_)
+            | Request::Draw { .. }
             | Request::Back
             | Request::Sort(_)
             | Request::ConfirmSend => {

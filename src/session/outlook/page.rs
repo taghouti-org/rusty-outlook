@@ -1,4 +1,5 @@
 use super::*;
+use crate::view::Document;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader};
 use std::process::Child;
@@ -20,6 +21,7 @@ pub(super) struct Page {
     tool: Option<Tab>,
     picker: Option<(Tab, Instant)>,
     signature: Option<(Tab, Instant)>,
+    reader: Option<Tab>,
     calendar_active: bool,
     hidden: bool,
     cancelled: Arc<AtomicBool>,
@@ -47,7 +49,7 @@ impl Page {
                 let mut bytes = Vec::new();
                 if reader
                     .by_ref()
-                    .take(8 * 1024 * 1024)
+                    .take(48 * 1024 * 1024)
                     .read_until(0, &mut bytes)
                     .is_err()
                     || bytes.pop() != Some(0)
@@ -72,6 +74,7 @@ impl Page {
             tool: None,
             picker: None,
             signature: None,
+            reader: None,
             calendar_active: false,
             hidden,
             cancelled,
@@ -108,7 +111,11 @@ impl Page {
     }
 
     fn new_tab(&mut self, url: &str) -> Result<Tab> {
-        let created = self.call("Target.createTarget", json!({"url":url,"background":true}))?;
+        self.create_tab(json!({"url":url,"background":true}))
+    }
+
+    fn create_tab(&mut self, options: Value) -> Result<Tab> {
+        let created = self.call("Target.createTarget", options)?;
         let target = created["targetId"]
             .as_str()
             .context("Could not open Outlook.")?
@@ -152,6 +159,71 @@ impl Page {
             "Could not load the Outlook signature."
         );
         Ok(Some(data))
+    }
+
+    /// Draws a copied message in a separate blank page, where it can't run scripts or reach Outlook.
+    pub fn draw(&mut self, html: &str, width: u32, scale: f32) -> Result<Document> {
+        ensure!(self.hidden, "Outlook is open in its own window.");
+        let tab = match self.reader.take() {
+            Some(tab) => tab,
+            // A tab behind Outlook would not paint, so it gets its own headless window.
+            None => self.create_tab(json!({"url":"about:blank","newWindow":true}))?,
+        };
+        let previous = self.tool.replace(tab);
+        let result = self.draw_page(html, width, scale);
+        let tab = std::mem::replace(&mut self.tool, previous).unwrap();
+        if result.is_ok() {
+            self.reader = Some(tab);
+        } else {
+            let _ = self.call("Target.closeTarget", json!({"targetId":tab.target}));
+        }
+        result
+    }
+
+    fn draw_page(&mut self, html: &str, width: u32, scale: f32) -> Result<Document> {
+        let mut view = json!({"width":width,"height":800,"mobile":false,"deviceScaleFactor":scale});
+        self.call("Emulation.setDeviceMetricsOverride", view.clone())?;
+        let tree = self.call("Page.getFrameTree", json!({}))?;
+        self.call(
+            "Page.setDocumentContent",
+            json!({"frameId":tree["frameTree"]["frame"]["id"],"html":html}),
+        )?;
+        let measure = format!("({})()", include_str!("measure.js"));
+        let mut layout = self.evaluate(&measure)?;
+        let needed = layout["width"].as_u64().unwrap_or_default() as u32;
+        if needed > width {
+            // Wide tables keep their layout and are scaled down to the pane.
+            view["width"] = json!(needed.min(2400));
+            self.call("Emulation.setDeviceMetricsOverride", view.clone())?;
+            layout = self.evaluate(&measure)?;
+        }
+        let width = view["width"].as_u64().unwrap_or_default() as u32;
+        let full = layout["height"]
+            .as_u64()
+            .context("Could not measure the message.")? as u32;
+        // Keep a very long exchange within about 160 MB of pixels.
+        let limit = (40_000_000. / (width as f32 * scale * scale)) as u32;
+        let height = full.min(limit);
+        let mut tiles = Vec::new();
+        for y in (0..height).step_by(1200) {
+            let size = [width, (height - y).min(1200)];
+            let data = self.call(
+                "Page.captureScreenshot",
+                json!({"format":"png","captureBeyondViewport":true,"optimizeForSpeed":true,
+                    "clip":{"x":0,"y":y,"width":size[0],"height":size[1],"scale":1}}),
+            )?;
+            tiles.push(crate::view::Tile {
+                size,
+                pixels: Some(decode_png(&data)?),
+                texture: None,
+            });
+        }
+        Ok(Document {
+            width,
+            tiles,
+            links: serde_json::from_value(layout["links"].take())?,
+            truncated: full > height,
+        })
     }
 
     pub fn open_tool(&mut self, url: &str) -> Result<()> {
@@ -350,8 +422,12 @@ impl Page {
             "open" | "expand" | "signature" => include_str!("content.js"),
             _ => "null",
         };
+        let html = match action {
+            "open" | "expand" => include_str!("html.js"),
+            _ => "null",
+        };
         let expression = format!(
-            "({})({},{},{},{args},{handler},{content})",
+            "({})({},{},{},{args},{handler},{content},{html})",
             script,
             json!(action),
             json!(id),
@@ -414,4 +490,17 @@ impl Page {
         self.call("Browser.setDownloadBehavior", json!({"behavior":"default"}))?;
         result
     }
+}
+
+pub(super) fn decode_png(reply: &Value) -> Result<eframe::egui::ColorImage> {
+    let bytes = base64::engine::general_purpose::STANDARD.decode(
+        reply["data"]
+            .as_str()
+            .context("No Outlook content to display.")?,
+    )?;
+    let image = eframe::icon_data::from_png_bytes(&bytes)?;
+    Ok(eframe::egui::ColorImage::from_rgba_unmultiplied(
+        [image.width as usize, image.height as usize],
+        &image.rgba,
+    ))
 }

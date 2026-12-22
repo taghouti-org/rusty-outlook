@@ -562,6 +562,13 @@ impl Outlook {
                 }
                 self.detail = Some(detail);
             }
+            Reply::Drawn(id, document) => {
+                if let Some(detail) = self.detail.as_mut().filter(|d| d.id == id) {
+                    if document.is_some() {
+                        detail.drawn = document;
+                    }
+                }
+            }
             Reply::Changed(id, change) => {
                 if let Some(row) = self.messages.items.iter_mut().find(|row| row.id == id) {
                     match change {
