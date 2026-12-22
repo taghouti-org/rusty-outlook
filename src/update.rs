@@ -4,7 +4,6 @@
 use crate::text::t;
 use anyhow::{ensure, Context as _, Result};
 use directories::ProjectDirs;
-use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,7 +11,6 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 const RELEASES: &str = "https://github.com/taghouti-org/rusty-outlook/releases";
-const LATEST: &str = "https://api.github.com/repos/taghouti-org/rusty-outlook/releases/latest";
 const BINARY: &str = "/usr/bin/rusty-outlook";
 const PERIOD: Duration = Duration::from_secs(6 * 3600);
 const LARGEST: u64 = 200_000_000;
@@ -73,49 +71,42 @@ fn name([a, b, c]: Version) -> String {
     format!("{a}.{b}.{c}")
 }
 
-#[derive(Deserialize)]
-struct Release {
-    tag_name: String,
-    assets: Vec<Asset>,
-}
-
-#[derive(Deserialize)]
-struct Asset {
-    name: String,
-    size: u64,
-    digest: Option<String>,
-}
-
 #[derive(Debug, PartialEq)]
 struct Package {
     url: String,
-    size: u64,
     sha256: String,
 }
 
-fn package(release: &Release) -> Result<Package> {
+/// The version in the address that the latest release page leads to.
+fn latest(address: &str) -> Option<Version> {
+    version(
+        address
+            .trim()
+            .strip_prefix(RELEASES)?
+            .strip_prefix("/tag/v")?,
+    )
+}
+
+/// Finds this computer's package in the release's SHA256SUMS file.
+fn package(version: Version, sums: &str) -> Result<Package> {
     let arch = match std::env::consts::ARCH {
         "x86_64" => "amd64",
         "aarch64" => "arm64",
         other => other,
     };
     let wanted = format!("rusty-outlook_{arch}.deb");
-    let asset = release
-        .assets
-        .iter()
-        .find(|asset| asset.name == wanted)
-        .context("The release has no package for this computer.")?;
-    let sha256 = asset
-        .digest
-        .as_deref()
-        .and_then(|digest| digest.strip_prefix("sha256:"))
-        .filter(|hash| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
-        .context("The release has no checksum.")?;
-    ensure!(asset.size <= LARGEST, "The release is too large.");
+    let sha256 = sums
+        .lines()
+        .filter_map(|line| line.split_once(char::is_whitespace))
+        .find(|(_, file)| file.trim_start().trim_start_matches('*') == wanted)
+        .context("The release has no package for this computer.")?
+        .0;
+    ensure!(
+        sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit()),
+        "The release has no checksum."
+    );
     Ok(Package {
-        // Built here, so a release can't point the download anywhere else.
-        url: format!("{RELEASES}/download/{}/{wanted}", release.tag_name),
-        size: asset.size,
+        url: format!("{RELEASES}/download/v{}/{wanted}", name(version)),
         sha256: sha256.to_ascii_lowercase(),
     })
 }
@@ -139,10 +130,6 @@ fn curl(url: &str, seconds: u32) -> Command {
 }
 
 fn verify(path: &Path, package: &Package) -> Result<()> {
-    ensure!(
-        path.metadata()?.len() == package.size,
-        "The download is incomplete."
-    );
     let output = Command::new("sha256sum").arg("--").arg(path).output()?;
     let sum = String::from_utf8_lossy(&output.stdout);
     ensure!(
@@ -188,20 +175,27 @@ enum State {
 }
 
 fn check(installed: Version, deb: bool, dir: &Path, progress: impl Fn(State)) -> Result<State> {
-    let output = curl(LATEST, 30)
-        .args(["-H", "Accept: application/vnd.github+json"])
+    // The public pages, because the API allows only a few requests per hour for a whole office.
+    let output = curl(&format!("{RELEASES}/latest"), 30)
+        .args(["-I", "-o", "/dev/null", "-w", "%{url_effective}"])
         .output()
         .context("Install curl to check for updates.")?;
     ensure!(output.status.success(), "Could not reach GitHub.");
-    let release: Release = serde_json::from_slice(&output.stdout)?;
-    let latest = version(&release.tag_name).context("Unknown release version.")?;
+    let latest =
+        latest(&String::from_utf8_lossy(&output.stdout)).context("Unknown release version.")?;
     if latest <= installed {
         return Ok(State::Current);
     }
     if !deb {
         return Ok(State::Page(latest));
     }
-    let package = package(&release)?;
+    let sums = curl(
+        &format!("{RELEASES}/download/v{}/SHA256SUMS", name(latest)),
+        30,
+    )
+    .output()?;
+    ensure!(sums.status.success(), "Could not reach GitHub.");
+    let package = package(latest, &String::from_utf8_lossy(&sums.stdout))?;
     progress(State::Downloading(latest));
     let path = download(dir, latest, &package)?;
     Ok(State::Ready(latest, path, package))
@@ -433,15 +427,6 @@ impl Updater {
 mod tests {
     use super::*;
 
-    fn release(tag: &str, asset: &str, digest: Option<&str>) -> Release {
-        serde_json::from_value(serde_json::json!({
-            "tag_name": tag,
-            "assets": [{"name": asset, "size": 5, "digest": digest,
-                "browser_download_url": "https://example.org/elsewhere.deb"}]
-        }))
-        .unwrap()
-    }
-
     #[test]
     fn versions_compare_as_numbers() {
         assert!(version("v0.10.0") > version("0.9.9"));
@@ -469,21 +454,27 @@ mod tests {
     #[cfg(target_arch = "x86_64")]
     #[test]
     fn only_a_checksummed_package_from_this_project_is_used() {
+        assert_eq!(latest(&format!("{RELEASES}/tag/v1.2.3\n")), Some([1, 2, 3]));
+        for other in [
+            "https://example.org/releases/tag/v1.2.3".into(),
+            format!("{RELEASES}/tag/v1.2.3/../../evil"),
+            RELEASES.into(),
+        ] {
+            assert_eq!(latest(&other), None, "{other}");
+        }
         let hash = "a".repeat(64);
-        let digest = format!("sha256:{hash}");
         let deb = "rusty-outlook_amd64.deb";
+        let sums = format!("{}  other.tar.gz\n{hash}  {deb}\n", "b".repeat(64));
         assert_eq!(
-            package(&release("v1.2.3", deb, Some(&digest))).unwrap(),
+            package([1, 2, 3], &sums).unwrap(),
             Package {
                 url: format!("{RELEASES}/download/v1.2.3/{deb}"),
-                size: 5,
                 sha256: hash,
             }
         );
-        for bad in [None, Some("md5:1234"), Some("sha256:short")] {
-            assert!(package(&release("v1.2.3", deb, bad)).is_err());
+        for bad in ["", "short  rusty-outlook_amd64.deb", "no spaces"] {
+            assert!(package([1, 2, 3], bad).is_err(), "{bad}");
         }
-        assert!(package(&release("v1.2.3", "other.deb", Some(&digest))).is_err());
     }
 
     #[cfg(target_os = "linux")]
@@ -494,14 +485,13 @@ mod tests {
         std::fs::write(&path, "hello").unwrap();
         let mut package = Package {
             url: String::new(),
-            size: 5,
             sha256: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824".into(),
         };
         verify(&path, &package).unwrap();
         std::fs::write(&path, "hellO").unwrap();
         assert!(verify(&path, &package).is_err());
         assert!(install_package(&path, &package).is_err());
-        package.size = 6;
+        package.sha256.clear();
         assert!(verify(&path, &package).is_err());
     }
 

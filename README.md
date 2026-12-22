@@ -38,7 +38,7 @@ For other Linux distributions, the [latest release](https://github.com/taghouti-
 
 ### Updates
 
-The app checks GitHub when it starts and every six hours. It downloads a new version, compares it with the checksum GitHub publishes, and shows **Install and restart**. Your system then asks for an administrator password. Turn checks off, or run one now, in **Settings → Updates**.
+The app checks GitHub when it starts and every six hours. It downloads a new version, compares it with the checksum published with the release, and shows **Install and restart**. Your system then asks for an administrator password. Turn checks off, or run one now, in **Settings → Updates**.
 
 The `.tar.gz` version only tells you about a new release and opens the download page.
 
