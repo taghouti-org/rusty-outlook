@@ -131,7 +131,12 @@ fn mcp_binds_locally_and_revokes_access() -> Result<()> {
     }
     assert!(requests.try_recv().is_err());
     drop(server);
-    assert!(TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err());
+    // A program that another test is starting can hold a copy of the socket for an instant.
+    let closed = (0..50).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err()
+    });
+    assert!(closed, "the port stayed open");
     Ok(())
 }
 

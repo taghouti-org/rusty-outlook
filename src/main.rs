@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod autostart;
 mod calendar;
 mod demo;
 mod instance;
@@ -21,6 +22,8 @@ const ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Launch {
     Normal,
+    /// Starts in the tray, for login.
+    Background,
     Offline,
     Accounts,
     Calendar,
@@ -46,6 +49,7 @@ fn main() -> anyhow::Result<()> {
             println!("  --accounts    Show sign-in and skip the saved session");
             println!("  --calendar    Open the calendar after sign-in");
             println!("  --offline     Read saved mail and calendar without connecting");
+            println!("  --background  Start in the system tray without a window");
             println!("  --demo        Explore the offline demo mailbox");
             println!("  -h, --help    Show this help");
             println!("  -V, --version Show the installed version");
@@ -55,6 +59,7 @@ fn main() -> anyhow::Result<()> {
             println!("Rusty Outlook {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
+        Some(autostart::FLAG) => Launch::Background,
         Some("--smoke-test") => Launch::SmokeTest,
         Some("--demo") => Launch::Demo,
         Some("--calendar") => Launch::Calendar,
@@ -67,6 +72,7 @@ fn main() -> anyhow::Result<()> {
         // Starting still works when this fails, only without reusing an open window.
         if let Ok(dir) = session::config_dir() {
             match instance::Instance::claim(&dir) {
+                Ok(None) if launch == Launch::Background => return Ok(()),
                 Ok(None) if matches!(launch, Launch::Normal | Launch::Calendar) => {
                     match instance::show_running(&dir, launch == Launch::Calendar) {
                         Ok(()) => return Ok(()),

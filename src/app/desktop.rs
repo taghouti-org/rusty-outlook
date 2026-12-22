@@ -1,5 +1,6 @@
-use super::{style::t, Folder, Messages, Outlook, Request, Screen};
+use super::{notify, style::t, Folder, Messages, Outlook, Request, Screen};
 use crate::calendar::{monday, Appointment};
+use crate::mail::Message;
 use chrono::{DateTime, Local};
 use eframe::egui::{Context, ViewportCommand, ViewportEvent};
 use std::collections::HashSet;
@@ -35,20 +36,72 @@ impl Reminders {
 }
 
 impl Outlook {
-    fn alert(&mut self, message: String) {
-        self.tell(message.clone());
-        if !self.demo && !self.smoke_test && !cfg!(test) {
-            // Keep names, addresses, subjects and meeting details off the lock screen.
-            std::thread::spawn(move || {
-                let _ = notify_rust::Notification::new()
-                    .summary("Rusty Outlook")
-                    .body(&message)
-                    .show();
-            });
+    pub(super) fn notify(&mut self, summary: String, body: String, click: Click) {
+        if self.demo || self.smoke_test || cfg!(test) {
+            return;
+        }
+        let sender = self.notices.sender.clone();
+        let wake = self.notices.wake.clone();
+        notify::send(notify::Notice {
+            summary,
+            body,
+            clicked: Box::new(move || {
+                let _ = sender.send(click);
+                if let Some(ctx) = wake {
+                    ctx.request_repaint();
+                }
+            }),
+        });
+    }
+
+    /// Nothing is open that a notification click could disturb.
+    pub(super) fn free(&self) -> bool {
+        self.screen != Screen::Welcome
+            && self.busy.is_none()
+            && self.editor.is_none()
+            && self.panel.is_none()
+            && self.confirm.is_none()
+            && !self.outlook_window
+            && !self.show_accounts
+            && !self.show_preferences
+    }
+
+    /// Continues to a clicked message as soon as the mailbox is idle.
+    pub(super) fn follow_notice(&mut self) {
+        let Some(target) = &mut self.go_to else {
+            return;
+        };
+        if target.asked.elapsed() > Duration::from_secs(30) {
+            self.go_to = None;
+            return;
+        }
+        if !self.free() {
+            return;
+        }
+        let inbox = self.screen == Screen::Mail
+            && self.messages.folder == Folder::Inbox
+            && self.messages.query.is_empty();
+        let target = self.go_to.as_mut().unwrap();
+        let found = target
+            .message
+            .as_ref()
+            .filter(|id| inbox && self.messages.items.iter().any(|m| m.id == **id));
+        if let Some(id) = found {
+            let id = id.clone();
+            self.go_to = None;
+            self.request(Request::Open(id));
+        } else if target.listed || (inbox && target.message.is_none()) {
+            self.go_to = None;
+        } else {
+            target.listed = true;
+            self.list(Folder::Inbox);
         }
     }
 
     pub(super) fn check_reminders(&mut self, ctx: &Context) {
+        if self.notices.wake.is_none() {
+            self.notices.wake = Some(ctx.clone());
+        }
         if self.demo
             || self.smoke_test
             || self.screen == Screen::Welcome
@@ -63,7 +116,9 @@ impl Outlook {
             self.prefs.reminder,
             self.calendar.weeks.get(&week).map_or(&[], Vec::as_slice),
         ) {
-            self.alert(format!("{} {}", t("Meeting at"), at.format("%H:%M")));
+            let message = format!("{} {}", t("Meeting at"), at.format("%H:%M"));
+            self.tell(message.clone());
+            self.notify(message, String::new(), Click::Window);
         }
         if self.screen == Screen::Mail
             && self.editor.is_none()
@@ -123,6 +178,10 @@ impl Outlook {
         {
             return;
         }
+        let notice = arrived.then(|| {
+            let fresh = fresh(&self.messages, &page);
+            arrival(&fresh, self.prefs.notification_details)
+        });
         // Keep the open conversation and checked rows when Outlook virtualizes them off the page.
         for row in &self.messages.items {
             if (self.detail.as_ref().is_some_and(|d| d.id == row.id)
@@ -133,11 +192,102 @@ impl Outlook {
             }
         }
         self.messages = page;
-        if arrived && self.prefs.notifications {
-            self.alert(t("New mail in your inbox").into());
+        if let Some((summary, body, id)) = notice.filter(|_| self.prefs.notifications) {
+            self.tell(t("New mail in your inbox"));
+            self.notify(summary, body, Click::Inbox(id));
         }
     }
 }
+
+/// Unread messages at the top of the inbox that were not there before. Empty when Outlook only
+/// reported a higher count, for example while another folder or tab is open.
+fn fresh<'a>(old: &Messages, new: &'a Messages) -> Vec<&'a Message> {
+    if new.folder != Folder::Inbox {
+        return Vec::new();
+    }
+    new.items
+        .iter()
+        .filter(|m| !m.pinned)
+        .take_while(|m| {
+            !old.items
+                .iter()
+                .any(|o| o.id == m.id && o.body_preview == m.body_preview)
+        })
+        .filter(|m| !m.is_read)
+        .collect()
+}
+
+/// Title, text and the message to open.
+fn arrival(fresh: &[&Message], details: bool) -> (String, String, Option<String>) {
+    let subject = |m: &Message| m.subject.clone().unwrap_or_default();
+    match fresh {
+        [one] if details => (one.sender().into(), subject(one), Some(one.id.clone())),
+        [_, _, ..] if details => {
+            let lines: Vec<_> = fresh
+                .iter()
+                .take(3)
+                .map(|m| format!("{}: {}", m.sender(), subject(m)))
+                .collect();
+            (
+                format!("{} {}", fresh.len(), t("new messages")),
+                lines.join("\n"),
+                None,
+            )
+        }
+        _ => {
+            let id = (fresh.len() == 1).then(|| fresh[0].id.clone());
+            (t("New mail in your inbox").into(), String::new(), id)
+        }
+    }
+}
+
+/// What a clicked notification opens.
+pub(super) enum Click {
+    Window,
+    Inbox(Option<String>),
+}
+
+pub(super) struct Notices {
+    sender: mpsc::Sender<Click>,
+    clicks: mpsc::Receiver<Click>,
+    wake: Option<Context>,
+}
+
+impl Default for Notices {
+    fn default() -> Self {
+        let (sender, clicks) = mpsc::channel();
+        Self {
+            sender,
+            clicks,
+            wake: None,
+        }
+    }
+}
+
+impl Notices {
+    pub fn next(&mut self) -> Option<Click> {
+        self.clicks.try_iter().last()
+    }
+}
+
+pub(super) struct Destination {
+    message: Option<String>,
+    listed: bool,
+    asked: Instant,
+}
+
+impl Destination {
+    pub fn new(message: Option<String>) -> Self {
+        Self {
+            message,
+            listed: false,
+            asked: Instant::now(),
+        }
+    }
+}
+
+/// How long a start at login waits for the panel to offer a tray.
+const PANEL_WAIT: Duration = Duration::from_secs(40);
 
 #[derive(Default)]
 pub(super) struct Tray {
@@ -145,8 +295,13 @@ pub(super) struct Tray {
     commands: Option<mpsc::Receiver<&'static str>>,
     language: Option<bool>,
     unread: Option<usize>,
-    hidden: bool,
+    pub hidden: bool,
     quitting: bool,
+    /// Set while a start at login has no tray icon yet.
+    starting: Option<Instant>,
+    retry: Option<Instant>,
+    /// The missing tray has been mentioned once.
+    told: bool,
 }
 
 // Wayland can't hide a window, so it is minimized there instead.
@@ -169,19 +324,42 @@ fn focus(ctx: &Context) {
 }
 
 impl Tray {
+    pub fn new(background: bool) -> Self {
+        Self {
+            hidden: background,
+            starting: background.then(Instant::now),
+            ..Default::default()
+        }
+    }
+
     /// `elsewhere` counts unread mail in the other signed-in accounts.
     pub(super) fn update(&mut self, ctx: &Context, app: &mut Outlook, elsewhere: usize) {
+        if self.starting.is_some() && self.hidden {
+            // The window library shows the window after its first frame.
+            hide(ctx);
+            ctx.request_repaint_after(Duration::from_millis(500));
+        }
         if !app.prefs.tray || app.demo || app.smoke_test || app.screen == Screen::Welcome {
-            if self.hidden {
+            let restoring = app.prefs.tray
+                && !app.demo
+                && app.worker.is_some()
+                && app.busy.is_some()
+                && !app.prompt
+                && self.starting.is_some();
+            if self.hidden && !restoring {
                 // Without an icon there would be no way back to the window.
                 focus(ctx);
+                self.hidden = false;
+                self.starting = None;
             }
             if self.language.is_some() {
                 *self = Self::default();
             }
             return;
         }
-        if self.language != Some(app.prefs.swedish) {
+        if self.language != Some(app.prefs.swedish)
+            && self.retry.is_none_or(|at| at <= Instant::now())
+        {
             self.language = Some(app.prefs.swedish);
             self.icon = None;
             self.unread = None;
@@ -194,8 +372,26 @@ impl Tray {
                 Ok(icon) => {
                     self.icon = Some(icon);
                     self.commands = Some(commands);
+                    self.starting = None;
                 }
-                Err(_) => app.tell(t("The system tray is unavailable.")),
+                Err(_) if self.starting.is_some_and(|at| at.elapsed() < PANEL_WAIT) => {
+                    // At login the panel can start after the app.
+                    self.language = None;
+                    self.retry = Some(Instant::now() + Duration::from_secs(2));
+                }
+                Err(_) => {
+                    if self.hidden {
+                        focus(ctx);
+                        self.hidden = false;
+                    }
+                    self.starting = None;
+                    if !std::mem::replace(&mut self.told, true) {
+                        app.tell(t("The system tray is unavailable."));
+                    }
+                    // GNOME has no tray while the screen is locked, so look again later.
+                    self.language = None;
+                    self.retry = Some(Instant::now() + Duration::from_secs(20));
+                }
             }
         }
         if let Some(icon) = &self.icon {
@@ -241,19 +437,12 @@ impl Tray {
     pub(super) fn run(&mut self, ctx: &Context, app: &mut Outlook, id: &str) {
         focus(ctx);
         self.hidden = false;
+        self.starting = None;
         if matches!(id, "quit" | "restart") {
             crate::update::restart_after_exit(id == "restart");
             self.quitting = true;
             ctx.send_viewport_cmd(ViewportCommand::Close);
-        } else if app.screen != Screen::Welcome
-            && app.busy.is_none()
-            && app.editor.is_none()
-            && app.panel.is_none()
-            && app.confirm.is_none()
-            && !app.outlook_window
-            && !app.show_accounts
-            && !app.show_preferences
-        {
+        } else if app.free() {
             match id {
                 "mail" => app.list(Folder::Inbox),
                 "calendar" => app.request(Request::Week(Local::now().date_naive())),
@@ -377,6 +566,78 @@ mod tests {
         app.watch_inbox();
         finish(&mut app);
         assert!(app.messages.query.is_empty() && app.messages.folder == Folder::Inbox);
+    }
+
+    #[test]
+    fn new_mail_names_the_sender_and_opens_the_right_message() {
+        let ctx = Context::default();
+        let mut app = Outlook::new(&ctx, Launch::Demo);
+        finish(&mut app);
+        let old = app.messages.clone();
+        let mail = |id: &str, name: &str| Message {
+            id: id.into(),
+            subject: Some(format!("About {id}")),
+            from: serde_json::from_value(
+                serde_json::json!({"emailAddress":{"name":name,"address":"a@example.org"}}),
+            )
+            .unwrap(),
+            ..Default::default()
+        };
+        let mut page = old.clone();
+        page.items.insert(0, mail("one", "Ada"));
+        // An older message that scrolled into view is not new.
+        page.items.push(mail("older", "Bo"));
+        let one = arrival(&fresh(&old, &page), true);
+        assert_eq!(one, ("Ada".into(), "About one".into(), Some("one".into())));
+        let private = arrival(&fresh(&old, &page), false);
+        assert_eq!(private.0, t("New mail in your inbox"));
+        assert_eq!(
+            (private.1.as_str(), private.2.as_deref()),
+            ("", Some("one"))
+        );
+        page.items.insert(0, mail("two", "Cy"));
+        let (title, text, id) = arrival(&fresh(&old, &page), true);
+        assert!(title.starts_with("2 ") && text == "Cy: About two\nAda: About one");
+        assert!(id.is_none());
+        let elsewhere = Messages {
+            folder: Folder::Archive,
+            ..page
+        };
+        assert!(fresh(&old, &elsewhere).is_empty());
+
+        // From another folder, the click goes through the inbox to the message.
+        let wanted = old.items[1].id.clone();
+        app.list(Folder::Archive);
+        finish(&mut app);
+        app.go_to = Some(Destination::new(Some(wanted.clone())));
+        for _ in 0..3 {
+            app.follow_notice();
+            finish(&mut app);
+        }
+        assert!(app.go_to.is_none());
+        assert_eq!(app.detail.as_ref().unwrap().id, wanted);
+        app.go_to = Some(Destination::new(Some("gone".into())));
+        for _ in 0..3 {
+            app.follow_notice();
+            finish(&mut app);
+        }
+        assert!(app.go_to.is_none());
+    }
+
+    #[test]
+    fn a_background_start_shows_the_window_when_sign_in_is_needed() {
+        let ctx = Context::default();
+        let mut app = Outlook::new(&ctx, Launch::Demo);
+        finish(&mut app);
+        app.demo = false;
+        app.screen = Screen::Welcome;
+        app.busy = Some(super::super::Activity::Profile);
+        let mut tray = Tray::new(true);
+        tray.update(&ctx, &mut app, 0);
+        assert!(tray.hidden, "still restoring the saved sign-in");
+        app.prompt = true;
+        tray.update(&ctx, &mut app, 0);
+        assert!(!tray.hidden);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use super::{style::*, Launch, Outlook, Screen, Settings, Start};
+use super::{desktop::Click, style::*, Launch, Outlook, Screen, Settings, Start};
 use crate::instance::Instance;
 use crate::update::{Action, Updater};
 use eframe::egui;
@@ -28,7 +28,7 @@ impl Desktop {
             active: Outlook::new(ctx, launch),
             others: Vec::new(),
             saved: Vec::new(),
-            tray: Default::default(),
+            tray: super::desktop::Tray::new(launch == Launch::Background),
             launches,
             updater: Default::default(),
         }
@@ -61,6 +61,10 @@ impl Desktop {
             self.updater.check_now(ctx);
         }
         let mut restart = self.updater.poll(ctx, app.prefs.updates);
+        let away = self.tray.hidden || !ctx.input(|i| i.viewport().focused.unwrap_or(true));
+        if let Some(message) = away.then(|| self.updater.announce()).flatten() {
+            app.notify(message, String::new(), Click::Window);
+        }
         match self.updater.banner(ctx) {
             Some(Action::Restart) => restart = true,
             Some(Action::Open(url)) => ctx.open_url(egui::OpenUrl::new_tab(url)),
@@ -69,6 +73,30 @@ impl Desktop {
         app.update_status = self.updater.supported().then(|| self.updater.status());
         if restart {
             self.tray.run(ctx, app, "restart");
+        }
+    }
+
+    /// Opens what was clicked in a notification, switching account when nothing is being edited.
+    fn clicks(&mut self, ctx: &egui::Context) {
+        let mut target = self.active.notices.next().map(|click| (None, click));
+        for (i, app) in self.others.iter_mut().enumerate() {
+            if let Some(click) = app.notices.next() {
+                target = Some((Some(i), click));
+            }
+        }
+        let Some((account, click)) = target else {
+            return;
+        };
+        self.tray.run(ctx, &mut self.active, "show");
+        if let Some(i) = account {
+            if !self.active.free() {
+                return;
+            }
+            let next = self.others.remove(i);
+            self.switch(ctx, next);
+        }
+        if let Click::Inbox(message) = click {
+            self.active.go_to = Some(super::desktop::Destination::new(message));
         }
     }
 
@@ -161,6 +189,8 @@ impl eframe::App for Desktop {
         }
         self.tray.catch_close(ctx, &mut self.active);
         self.updates(ctx);
+        self.clicks(ctx);
+        self.active.follow_notice();
         let menu = self.active.show_accounts;
         self.active.update(ctx, frame);
         self.active.check_reminders(ctx);

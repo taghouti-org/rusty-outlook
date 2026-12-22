@@ -11,7 +11,8 @@ A fast native Outlook mail and calendar client for Linux, written in Rust. It si
 - **Full emails:** messages appear as HTML with working links, attachments and the whole earlier exchange.
 - **Mail tools:** search, reply, forward, move, flag, categorize, snooze and pin. You check the recipients before anything is sent.
 - **Calendar:** day, week, month and agenda views, with meeting reminders.
-- **Stays in the tray:** closing the window keeps it running. A red dot on the icon means unread mail.
+- **Stays in the tray:** closing the window keeps it running. A red dot on the icon means unread mail. It can start there when you log in.
+- **Useful notifications:** see who wrote and the subject, and click to open the message.
 - **Dark by default:** emails are dark too. Switch to light in **Settings**.
 - **Updates itself:** the Debian package finds new versions and installs them when you agree.
 - **Several accounts**, optional offline reading, and optional read access for [local AI clients](docs/mcp.md).

@@ -7,6 +7,7 @@ mod drafts;
 mod editor;
 mod folders;
 mod inbox;
+mod notify;
 mod offline;
 mod personal;
 mod preferences;
@@ -93,6 +94,8 @@ pub struct Outlook {
     smoke_test: bool,
     /// Empty until the first check. None where the app doesn't update itself.
     update_status: Option<String>,
+    notices: desktop::Notices,
+    go_to: Option<desktop::Destination>,
     check_updates: bool,
     prompt: bool,
     account: String,
@@ -186,6 +189,8 @@ impl Outlook {
             demo: false,
             smoke_test: false,
             update_status: None,
+            notices: Default::default(),
+            go_to: None,
             check_updates: false,
             prompt: false,
             account: String::new(),

@@ -10,6 +10,7 @@ pub(super) struct Preferences {
     pub swedish: bool,
     pub ribbon: bool,
     pub notifications: bool,
+    pub notification_details: bool,
     pub reminder: u32,
     pub undo: u32,
     pub tray: bool,
@@ -24,6 +25,7 @@ impl Default for Preferences {
             swedish: false,
             ribbon: true,
             notifications: true,
+            notification_details: true,
             reminder: 15,
             undo: 10,
             tray: true,
@@ -136,6 +138,13 @@ impl Outlook {
                     }
                     ui.label(label(t("Desktop")));
                     ui.checkbox(&mut self.prefs.notifications, t("Notify me about new mail"));
+                    ui.add_enabled(
+                        self.prefs.notifications,
+                        Checkbox::new(
+                            &mut self.prefs.notification_details,
+                            t("Show the sender and subject"),
+                        ),
+                    );
                     ui.checkbox(&mut self.prefs.tray, t("Show the system tray icon"));
                     ui.add_enabled(
                         self.prefs.tray,
@@ -144,6 +153,17 @@ impl Outlook {
                             t("Keep running in the tray when I close the window"),
                         ),
                     );
+                    if let Some(entry) = crate::autostart::entry().filter(|_| !self.demo) {
+                        let mut enabled = entry.exists();
+                        if ui
+                            .checkbox(&mut enabled, t("Open in the tray when I log in"))
+                            .changed()
+                        {
+                            if let Err(error) = crate::autostart::set(&entry, enabled) {
+                                self.error = Some(error.to_string());
+                            }
+                        }
+                    }
                     ui.horizontal_wrapped(|ui| {
                         ui.label(t("Meeting reminders"));
                         for min in [0, 5, 10, 15, 30, 60] {

@@ -32,6 +32,13 @@ Click your account avatar to switch between connected accounts or add one. Each 
 
 On Linux, the app checks GitHub for a new release when it starts and every six hours. The Debian package downloads it, checks its SHA-256 checksum and offers **Install and restart**. Your system asks for an administrator password. Other Linux copies open the download page instead. Clear **Check for updates automatically** in Settings to stop, or choose **Check now**.
 
+### Notifications and starting at login
+
+- A new message in the inbox shows its sender and subject. Click the notification to open it. Several messages at once are listed together and open the inbox. If another folder or inbox tab is open, the notification only says that there is new mail.
+- Clear **Show the sender and subject** in Settings to keep names and subjects out of notifications. **Notify me about new mail** turns them off. Do Not Disturb hides them.
+- On Linux, choose **Open in the tray when I log in** to start without a window. The window opens if you need to sign in, or if the desktop has no system tray. `--background` does the same from a terminal.
+- A notification also tells you once when an update is waiting while the window is hidden or behind others.
+
 ### Compose and send
 
 - Select **New mail**, **Reply**, **Reply all** or **Forward**. Use **Cc** or **Bcc** beside the To field to add copies. Attach or drop files up to 25 MB in total. Outlook or your organization may impose a lower limit.

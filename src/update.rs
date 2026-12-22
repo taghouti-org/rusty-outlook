@@ -237,6 +237,7 @@ pub struct Updater {
     problem: Option<String>,
     problems: Option<mpsc::Receiver<String>>,
     dismissed: Option<Version>,
+    announced: Option<Version>,
 }
 
 impl Default for Updater {
@@ -249,6 +250,7 @@ impl Default for Updater {
             problem: None,
             problems: None,
             dismissed: None,
+            announced: None,
         }
     }
 }
@@ -340,6 +342,18 @@ impl Updater {
             }
         });
         self.problems = Some(problem);
+    }
+
+    /// A message for the desktop, once for each version that is waiting.
+    pub fn announce(&mut self) -> Option<String> {
+        let (State::Ready(version, ..) | State::Page(version)) = self.state else {
+            return None;
+        };
+        if self.dismissed == Some(version) || self.announced == Some(version) {
+            return None;
+        }
+        self.announced = Some(version);
+        Some(self.status())
     }
 
     pub fn status(&self) -> String {
@@ -435,6 +449,21 @@ mod tests {
             assert_eq!(version(odd), None, "{odd}");
         }
         assert!(version(env!("CARGO_PKG_VERSION")).is_some());
+    }
+
+    #[test]
+    fn a_waiting_version_is_announced_once() {
+        let mut updater = Updater {
+            state: State::Current,
+            ..Default::default()
+        };
+        assert!(updater.announce().is_none());
+        updater.state = State::Page([9, 0, 1]);
+        assert!(updater.announce().unwrap().contains("9.0.1"));
+        assert!(updater.announce().is_none());
+        updater.state = State::Page([9, 0, 2]);
+        updater.dismissed = Some([9, 0, 2]);
+        assert!(updater.announce().is_none());
     }
 
     #[cfg(target_arch = "x86_64")]
