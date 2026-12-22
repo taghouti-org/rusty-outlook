@@ -28,6 +28,9 @@ async (action, id, workOrigin, args, handler, content) => {
     const label = el => (el.getAttribute("aria-label") || el.title || el.innerText || "").replace(/\s+/g," ").trim();
     const button = (root, pattern) => chrome(root, 'button,[role=button],[role=menuitem],[role=menuitemradio],[role=menuitemcheckbox]')
         .find(el => !el.matches(':disabled,[aria-disabled=true]') && pattern.test(label(el)));
+    // Icon fonts draw their glyphs with private-use characters.
+    const textLines = el => el.innerText.split(/\n+/)
+        .map(s => s.replace(/[\p{Co}\u200B-\u200F\uFEFF]/gu, "").trim()).filter(Boolean);
     const wait = (ms = 100) => new Promise(resolve => setTimeout(resolve, ms));
     const until = async (probe, attempts = 30) => {
         for (let i = 0; i < attempts; i++) {
@@ -93,15 +96,20 @@ async (action, id, workOrigin, args, handler, content) => {
             inbox:"inbox", inkorg:"inbox", drafts:"drafts", utkast:"drafts",
             sent:"sent", "sent items":"sent", skickat:"sent", archive:"archive", arkiv:"archive",
             junk:"junk","junk email":"junk", skräppost:"junk","deleted items":"trash","borttagna objekt":"trash",
-            snoozed:"snoozed", snoozat:"snoozed"
+            snoozed:"snoozed", snoozat:"snoozed",
+            "boîte de réception":"inbox", brouillons:"drafts", "éléments envoyés":"sent", archives:"archive",
+            "courrier indésirable":"junk", "éléments supprimés":"trash"
         };
         return chrome(folderRoot(),'[role=treeitem],[data-folder-id],[data-folderid]').flatMap(el => {
-            const lines = el.innerText.split(/\n/).map(s=>s.trim()).filter(Boolean);
-            const name = (el.getAttribute("data-folder-name") || lines[0] || label(el).split(",")[0])
+            const lines = textLines(el);
+            // Outlook stores this name in lower case. Prefer the spelling on screen.
+            const stored = el.getAttribute("data-folder-name");
+            const shown = stored && lines.find(s => s.toLocaleLowerCase() === stored.toLocaleLowerCase());
+            const name = (shown || stored || lines[0] || label(el).split(",")[0])
                 .replace(/\s+\[\d+\]$/,"").trim();
             if (!name || name.includes("@") || /^(folder[s]?|mappar|favorites|favoriter|go to groups|gå till grupper|groups|grupper)$/i.test(name)
                 || (!el.hasAttribute('role') && el.parentElement.closest('[role=treeitem]'))) return [];
-            const count = el.getAttribute("data-unread-count") || label(el).match(/(\d+)\s+(?:unread|oläst)/i)?.[1]
+            const count = el.getAttribute("data-unread-count") || label(el).match(/(\d{1,3}(?:[ .,\u00A0\u202F]\d{3})+|\d+)\s+(?:unread|oläst|non lu)/i)?.[1].replace(/\D/g,"")
                 || lines[1]?.match(/^\[?(\d+)\]?$/)?.[1] || lines[0]?.match(/\s+(\d+)$/)?.[1];
             return [{el, folder:known[name.toLocaleLowerCase()] || {custom:name},
                 unread:count == null ? null : Number(count)}];
@@ -127,15 +135,18 @@ async (action, id, workOrigin, args, handler, content) => {
         if (!id || items.some(m => m.id === id)) continue;
         if (scroll) positions.set(id, scroll.scrollTop);
         const description = row.getAttribute("aria-label") || "";
-        const lines = row.innerText.split(/\n+/).map(s => s.trim()).filter(Boolean);
-        if (lines.length > 2 && /^[A-ZÅÄÖ]{1,2}$/.test(lines[0])) lines.shift();
-        const sender = lines.shift();
-        const when = lines.findIndex(s => /^(?:\d{1,2}:\d{2}|\d{4}-\d\d-\d\d|\d{1,2}\/\d{1,2})(?:\s|$)/.test(s));
+        const lines = textLines(row);
+        if (lines.length > 2 && /^\p{Lu}{1,2}$/u.test(lines[0])) lines.shift();
+        const sender = lines.shift() || "";
+        const when = lines.findIndex(s => /^(?:(?:\p{L}{2,4}\.? )?\d{1,2}:\d{2}|(?:\p{L}{2,4}\.? )?\d{4}-\d\d-\d\d|(?:\p{L}{2,4}\.? )?\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)(?:\s|$)/u.test(s));
         const displayedTime = when >= 0 ? lines.splice(when, 1)[0] : null;
         const subject = lines.shift() || description || "(No subject)";
         const address = row.querySelector("[data-sender-email]")?.getAttribute("data-sender-email") || sender.match(/[\w.+-]+@[\w.-]+\.\w+/)?.[0];
         const person = {emailAddress: {name: sender, address}};
-        const timestamp = row.querySelector("time[datetime]")?.dateTime || row.getAttribute("data-received-at");
+        const timestamp = row.querySelector("time[datetime]")?.dateTime || row.getAttribute("data-received-at")
+            // The tooltip of the short time has the full local date.
+            || [...row.querySelectorAll("[title]")].map(el => el.title.match(/(\d{4}-\d\d-\d\d) (\d\d:\d\d)$/))
+                .filter(Boolean).map(m => `${m[1]}T${m[2]}`)[0];
         const size = Number(row.getAttribute("data-size")) || null;
         items.push({
             id, subject, displayedTime, from: person, bodyPreview: lines.join(" "), pinned:pinned(row), categories:categories(row), size,

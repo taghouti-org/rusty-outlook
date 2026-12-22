@@ -320,6 +320,9 @@ fn outlook_browser_handoff() -> Result<()> {
     outlook_draft(&mut session)?;
     calendar_actions(&mut session, week)?;
     session.list(Folder::Inbox, String::new(), None, None)?;
+    icon_fonts_and_french_folders(&mut session)?;
+    session.page()?.navigate(&url)?;
+    session.list(Folder::Inbox, String::new(), None, None)?;
     let before = session.page()?.read("list", "")?;
     crate::mcp::tests::read_synthetic_mailbox(&mut session)?;
     let (reply, _rx) = tokio::sync::oneshot::channel();
@@ -360,6 +363,73 @@ fn outlook_browser_handoff() -> Result<()> {
         cancelled.clone(),
     );
     assert_eq!(result.err().unwrap().to_string(), "Sign-in cancelled.");
+    Ok(())
+}
+
+// Outlook draws icons and avatar initials as text inside the rows.
+fn icon_fonts_and_french_folders(session: &mut OutlookSession) -> Result<()> {
+    session.page()?.evaluate(
+        r#"{
+        const row = document.querySelector('[data-convid]');
+        const add = (id, html) => {
+            const copy = row.cloneNode();
+            copy.dataset.convid = id;
+            copy.innerHTML = html.split('|').map(s => `<div>${s}</div>`).join('');
+            row.before(copy);
+        };
+        add('thread', '\uE76C|\uE73E|<span title="ada@example.org">ada@example.org; Pat Example</span>|\uE8A3|Load tests|<span title="Tue 2026-12-22 12:20">12:20</span>|Hello');
+        add('initials', '\uE76C|M|Mia Example; Lin Example|\uE97A|Second site|Mon 17:53|Hi');
+        add('meeting', 'Bo Example|\uE787|Project meeting|09:56|No preview is available.');
+        row.remove();
+        document.body.insertAdjacentHTML('beforeend', `<div role="tree">
+            <div role="treeitem" data-folder-name="boîte de réception"><i>\uE8B7</i><div>Boîte de réception</div></div>
+            <div role="treeitem" data-folder-name="éléments supprimés" aria-label="Éléments supprimés 70 077 unread"><div>Éléments supprimés</div><div>70077</div></div>
+            <div role="treeitem" data-folder-name="critical-alerts"><i>\uE8B7</i><div>CRITICAL-ALERTS</div></div>
+            <div role="treeitem" data-folder-name="brouillons"><div>Brouillons</div><div>[10]</div></div>
+        </div>`);
+        true
+    }"#,
+    )?;
+    let page = session.mail_page(&Folder::Inbox, "", None)?;
+    let rows: Vec<_> = page
+        .items
+        .iter()
+        .map(|m| {
+            (
+                m.sender(),
+                m.title(),
+                m.body_preview.as_deref().unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("ada@example.org; Pat Example", "Load tests", "Hello"),
+            ("Mia Example; Lin Example", "Second site", "Hi"),
+            ("Bo Example", "Project meeting", "No preview is available."),
+        ]
+    );
+    let received = page.items[0].received_date_time.unwrap();
+    assert_eq!(
+        received.with_timezone(&Local).naive_local().to_string(),
+        "2026-12-22 12:20:00"
+    );
+    assert_eq!(page.items[1].timestamp(false), "Mon 17:53");
+    let folders: Vec<_> = page
+        .folders
+        .iter()
+        .map(|f| (f.folder.clone(), f.unread))
+        .collect();
+    assert_eq!(
+        folders,
+        [
+            (Folder::Inbox, None),
+            (Folder::Trash, Some(70077)),
+            (Folder::Custom("CRITICAL-ALERTS".into()), None),
+            (Folder::Drafts, Some(10)),
+        ]
+    );
     Ok(())
 }
 
@@ -936,5 +1006,40 @@ fn calendar_actions(s: &mut OutlookSession, date: NaiveDate) -> Result<()> {
         assert_eq!(s.page()?.evaluate("document.title")?, "");
         s.perform(Request::Back)?;
     }
+    Ok(())
+}
+
+// Records the masked structure of the real Outlook page when its layout changes:
+// RUSTY_OUTLOOK_LAYOUT=/tmp/layout.txt cargo test --release layout_report -- --ignored
+// Quit the app first. Only conversations that are already read are opened.
+#[test]
+#[ignore = "requires a saved sign-in and RUSTY_OUTLOOK_LAYOUT"]
+fn layout_report() -> Result<()> {
+    let Some(output) = std::env::var_os("RUSTY_OUTLOOK_LAYOUT") else {
+        return Ok(());
+    };
+    let mut session = OutlookSession::connect(
+        Settings::stored(),
+        true,
+        || (),
+        Arc::new(AtomicBool::new(false)),
+    )?;
+    let Reply::Messages(page, _) = session.list(Folder::Inbox, String::new(), None, None)? else {
+        panic!()
+    };
+    let structure = format!("({})()", include_str!("structure.js"));
+    let mut report = String::new();
+    for message in page.items.iter().filter(|m| m.is_read).take(4) {
+        let result = session.page()?.read("open", &message.id)?;
+        std::thread::sleep(Duration::from_secs(1));
+        let outline = session.page()?.evaluate(&structure)?;
+        report += &format!(
+            "==== {} expandable={}\n{}\n",
+            result["state"],
+            result["expandable"],
+            outline.as_str().unwrap_or("no outline")
+        );
+    }
+    std::fs::write(output, report)?;
     Ok(())
 }
