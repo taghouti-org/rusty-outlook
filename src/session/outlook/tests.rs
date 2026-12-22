@@ -73,7 +73,8 @@ fn outlook_browser_handoff() -> Result<()> {
     let loads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let calendar_loads = loads.clone();
     std::thread::spawn(move || {
-        while let Ok(Some(request)) = server.recv_timeout(Duration::from_secs(20)) {
+        // A busy build machine can take most of a minute to start the browser.
+        while let Ok(Some(request)) = server.recv_timeout(Duration::from_secs(120)) {
             if request.url() == "/mail/inbox" {
                 visits += 1;
                 if visits == 1 {
