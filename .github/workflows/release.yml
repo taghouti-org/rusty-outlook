@@ -37,8 +37,11 @@ jobs:
             libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libgl1-mesa-dev \
             libgl1-mesa-dri xvfb xauth dbus-daemon desktop-file-utils jq shellcheck
 
-      - name: Use stable Rust
-        run: rustup default stable
+      # Pinned, so a new Rust release with new lints can't stop a build.
+      - name: Install Rust
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal --component clippy,rustfmt
+          rustup default 1.100.0
 
       - name: Check
         run: |

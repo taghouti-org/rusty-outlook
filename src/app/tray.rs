@@ -158,7 +158,7 @@ mod linux {
 
     fn pixmap(unread: bool) -> Result<ksni::Icon> {
         let (mut data, width, height) = super::pixels(unread)?;
-        for pixel in data.chunks_exact_mut(4) {
+        for pixel in data.as_chunks_mut::<4>().0 {
             // RGBA to ARGB
             pixel.rotate_right(1);
         }
