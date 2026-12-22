@@ -7,10 +7,11 @@ pub(super) struct Live {
 }
 
 fn inbox_count(page: &Messages) -> Option<usize> {
-    page.folders
-        .iter()
-        .find(|f| f.folder == Folder::Inbox)?
+    let inbox = page.folders.iter().find(|f| f.folder == Folder::Inbox)?;
+    // Outlook shows no number at zero. Only trust that when it does show numbers elsewhere.
+    inbox
         .unread
+        .or_else(|| page.folders.iter().any(|f| f.unread.is_some()).then_some(0))
 }
 
 impl Live {
@@ -203,6 +204,18 @@ fn refresh_paging_and_manual_unread_do_not_notify() {
     live.silence = true;
     page.folders[0].unread = Some(3);
     assert!(!live.observe(page.clone()).unwrap().1);
+    page.folder = Folder::Archive;
+    page.folders.push(FolderEntry {
+        folder: Folder::Trash,
+        unread: Some(9),
+    });
+    page.folders[0].unread = None;
+    live.reset(&page, false);
+    page.folders[0].unread = Some(1);
+    assert!(
+        live.observe(page.clone()).unwrap().1,
+        "the first unread message counts too"
+    );
     live.reset(&page, true);
     page.folders[0].unread = Some(4);
     assert!(live.observe(page).is_none());

@@ -12,6 +12,31 @@ const MENU: [(&str, &str); 4] = [
     ("quit", "Quit"),
 ];
 
+/// The app icon at tray size as RGBA, with a red dot in the corner for unread mail.
+fn pixels(unread: bool) -> anyhow::Result<(Vec<u8>, u32, u32)> {
+    let mut image = image::load_from_memory(crate::ICON_PNG)?
+        .thumbnail(32, 32)
+        .to_rgba8();
+    let (width, height) = image.dimensions();
+    if unread {
+        let radius = width as f32 * 0.22;
+        let center = [width, height].map(|v| v as f32 - radius - 0.5);
+        for (x, y, pixel) in image.enumerate_pixels_mut() {
+            if (x as f32 + 0.5 - center[0]).hypot(y as f32 + 0.5 - center[1]) <= radius {
+                *pixel = image::Rgba([0xef, 0x44, 0x44, 0xff]);
+            }
+        }
+    }
+    Ok((image.into_raw(), width, height))
+}
+
+#[test]
+fn unread_mail_puts_a_red_dot_on_the_coloured_icon() {
+    let dot = [0xef, 0x44, 0x44, 0xff];
+    let has_dot = |unread| pixels(unread).unwrap().0.chunks(4).any(|p| p == dot);
+    assert!(has_dot(true) && !has_dot(false));
+}
+
 #[cfg(not(any(windows, target_os = "macos")))]
 mod linux {
     use super::MENU;
@@ -21,9 +46,18 @@ mod linux {
     use std::io::ErrorKind;
     use std::path::{Path, PathBuf};
 
-    const GLYPH_NAME: &str = "rusty-outlook-tray-symbolic";
-    /// One colour, which the panel replaces with its own text colour, as in Rusty Teams.
-    const GLYPH: &[u8] = include_bytes!("../../assets/tray-symbolic.svg");
+    /// Plain and unread. The panel paints them in its own text colour, except for the red dot,
+    /// as in Rusty Teams.
+    const GLYPHS: [(&str, &[u8]); 2] = [
+        (
+            "rusty-outlook-tray-symbolic",
+            include_bytes!("../../assets/tray-symbolic.svg"),
+        ),
+        (
+            "rusty-outlook-tray-unread-symbolic",
+            include_bytes!("../../assets/tray-unread-symbolic.svg"),
+        ),
+    ];
 
     struct Item {
         send: Box<dyn Fn(&'static str) + Send>,
@@ -31,7 +65,8 @@ mod linux {
         tooltip: String,
         /// False when the panel can't load the glyph. It then shows the coloured pixmap.
         symbolic: bool,
-        pixmap: Vec<ksni::Icon>,
+        pixmaps: [ksni::Icon; 2],
+        unread: bool,
     }
 
     impl ksni::Tray for Item {
@@ -48,11 +83,16 @@ mod linux {
         }
 
         fn icon_name(&self) -> String {
-            if self.symbolic { GLYPH_NAME } else { "" }.into()
+            if self.symbolic {
+                GLYPHS[usize::from(self.unread)].0
+            } else {
+                ""
+            }
+            .into()
         }
 
         fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-            self.pixmap.clone()
+            vec![self.pixmaps[usize::from(self.unread)].clone()]
         }
 
         fn tool_tip(&self) -> ksni::ToolTip {
@@ -85,25 +125,13 @@ mod linux {
 
     impl Icon {
         pub fn new(send: impl Fn(&'static str) + Send + 'static) -> Result<Self> {
-            let image = image::load_from_memory(crate::ICON_PNG)?
-                .thumbnail(32, 32)
-                .to_rgba8();
-            let (width, height) = image.dimensions();
-            let mut data = image.into_raw();
-            for pixel in data.chunks_exact_mut(4) {
-                // RGBA to ARGB
-                pixel.rotate_right(1);
-            }
             let item = Item {
                 send: Box::new(send),
                 labels: MENU.map(|(_, name)| t(name).to_owned()),
                 tooltip: "Rusty Outlook".into(),
                 symbolic: !cfg!(test) && install_glyph(),
-                pixmap: vec![ksni::Icon {
-                    width: width as i32,
-                    height: height as i32,
-                    data,
-                }],
+                pixmaps: [pixmap(false)?, pixmap(true)?],
+                unread: false,
             };
             Ok(Self(
                 item.disable_dbus_name(in_flatpak())
@@ -116,12 +144,29 @@ mod linux {
         pub fn set_tooltip(&self, text: String) {
             self.0.update(move |item| item.tooltip = text);
         }
+
+        pub fn set_unread(&self, unread: bool) {
+            self.0.update(move |item| item.unread = unread);
+        }
     }
 
     impl Drop for Icon {
         fn drop(&mut self) {
             self.0.shutdown().wait();
         }
+    }
+
+    fn pixmap(unread: bool) -> Result<ksni::Icon> {
+        let (mut data, width, height) = super::pixels(unread)?;
+        for pixel in data.chunks_exact_mut(4) {
+            // RGBA to ARGB
+            pixel.rotate_right(1);
+        }
+        Ok(ksni::Icon {
+            width: width as i32,
+            height: height as i32,
+            data,
+        })
     }
 
     fn in_flatpak() -> bool {
@@ -137,7 +182,7 @@ mod linux {
             return false;
         };
         let theme = dirs.data_dir().join("icons/hicolor");
-        match write_glyph(&theme) {
+        match write_glyphs(&theme) {
             Ok(changed) => {
                 if changed {
                     // GTK trusts an existing cache file and would miss the new name.
@@ -156,15 +201,22 @@ mod linux {
         }
     }
 
-    fn glyph_file(theme: &Path) -> PathBuf {
-        theme.join(format!("symbolic/apps/{GLYPH_NAME}.svg"))
+    fn glyph_file(theme: &Path, name: &str) -> PathBuf {
+        theme.join(format!("symbolic/apps/{name}.svg"))
     }
 
-    /// Returns whether the file was new or different.
-    fn write_glyph(theme: &Path) -> Result<bool> {
-        let path = glyph_file(theme);
-        match std::fs::read(&path) {
-            Ok(current) if current == GLYPH => return Ok(false),
+    /// Returns whether a file was new or different.
+    fn write_glyphs(theme: &Path) -> Result<bool> {
+        let mut changed = false;
+        for (name, glyph) in GLYPHS {
+            changed |= write_glyph(&glyph_file(theme, name), glyph)?;
+        }
+        Ok(changed)
+    }
+
+    fn write_glyph(path: &Path, glyph: &[u8]) -> Result<bool> {
+        match std::fs::read(path) {
+            Ok(current) if current == glyph => return Ok(false),
             Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
             _ => (),
         }
@@ -172,21 +224,22 @@ mod linux {
         std::fs::create_dir_all(folder)?;
         // The panel may read the file at any moment, so replace it in one step.
         let partial = path.with_extension(format!("svg.partial-{}", std::process::id()));
-        std::fs::write(&partial, GLYPH)?;
+        std::fs::write(&partial, glyph)?;
         std::fs::rename(partial, path)?;
         Ok(true)
     }
 
     #[test]
-    fn the_glyph_is_written_once_and_repaired() -> Result<()> {
+    fn the_glyphs_are_written_once_and_repaired() -> Result<()> {
         let theme = tempfile::tempdir()?;
-        assert!(write_glyph(theme.path())?);
-        assert!(!write_glyph(theme.path())?);
-        std::fs::write(glyph_file(theme.path()), "old")?;
-        assert!(write_glyph(theme.path())?);
-        assert_eq!(std::fs::read(glyph_file(theme.path()))?, GLYPH);
-        let folder = glyph_file(theme.path());
-        assert_eq!(std::fs::read_dir(folder.parent().unwrap())?.count(), 1);
+        assert!(write_glyphs(theme.path())?);
+        assert!(!write_glyphs(theme.path())?);
+        let (name, glyph) = GLYPHS[1];
+        let file = glyph_file(theme.path(), name);
+        std::fs::write(&file, "old")?;
+        assert!(write_glyphs(theme.path())?);
+        assert_eq!(std::fs::read(&file)?, glyph);
+        assert_eq!(std::fs::read_dir(file.parent().unwrap())?.count(), 2);
         Ok(())
     }
 }
@@ -204,21 +257,22 @@ mod native {
 
     pub struct Icon(TrayIcon);
 
+    fn icon(unread: bool) -> Result<tray_icon::Icon> {
+        let (data, width, height) = super::pixels(unread)?;
+        Ok(tray_icon::Icon::from_rgba(data, width, height)?)
+    }
+
     impl Icon {
         pub fn new(send: impl Fn(&'static str) + Send + Sync + 'static) -> Result<Self> {
             let menu = Menu::new();
             for (id, name) in MENU {
                 menu.append(&MenuItem::with_id(id, t(name), true, None))?;
             }
-            let image = image::load_from_memory(crate::ICON_PNG)?
-                .thumbnail(32, 32)
-                .to_rgba8();
-            let (width, height) = image.dimensions();
-            let icon = TrayIconBuilder::new()
+            let tray = TrayIconBuilder::new()
                 .with_tooltip("Rusty Outlook")
                 .with_menu_on_left_click(false)
                 .with_menu(Box::new(menu))
-                .with_icon(tray_icon::Icon::from_rgba(image.into_raw(), width, height)?)
+                .with_icon(icon(false)?)
                 .build()?;
             let send = Arc::new(send);
             let click = send.clone();
@@ -239,11 +293,17 @@ mod native {
                     click("show");
                 }
             }));
-            Ok(Self(icon))
+            Ok(Self(tray))
         }
 
         pub fn set_tooltip(&self, text: String) {
             let _ = self.0.set_tooltip(Some(text));
+        }
+
+        pub fn set_unread(&self, unread: bool) {
+            if let Ok(icon) = icon(unread) {
+                let _ = self.0.set_icon(Some(icon));
+            }
         }
     }
 }

@@ -136,11 +136,12 @@ impl eframe::App for Desktop {
             app.poll();
             app.check_reminders(ctx);
         }
-        self.tray.catch_close(ctx, &self.active);
+        self.tray.catch_close(ctx, &mut self.active);
         let menu = self.active.show_accounts;
         self.active.update(ctx, frame);
         self.active.check_reminders(ctx);
-        self.tray.update(ctx, &mut self.active);
+        let elsewhere = self.others.iter().map(Outlook::unread).sum();
+        self.tray.update(ctx, &mut self.active, elsewhere);
         if let Some(launches) = &self.launches {
             for view in launches.try_iter() {
                 self.tray.run(ctx, &mut self.active, view);

@@ -83,6 +83,37 @@ impl Outlook {
         ctx.request_repaint_after(Duration::from_secs(10));
     }
 
+    pub(super) fn unread(&self) -> usize {
+        let shown = &self.messages;
+        let count = shown
+            .folders
+            .iter()
+            .find(|f| f.folder == Folder::Inbox)
+            .and_then(|f| f.unread);
+        count.unwrap_or_else(|| {
+            // Some layouts have no folder counts.
+            if shown.folder == Folder::Inbox && shown.query.is_empty() {
+                shown.items.iter().filter(|m| !m.is_read).count()
+            } else {
+                0
+            }
+        })
+    }
+
+    /// Search results and later pages aren't watched for new mail. Leave them before the window
+    /// goes to the tray, so notifications keep coming.
+    fn watch_inbox(&mut self) {
+        if self.screen == Screen::Mail
+            && (self.paged || !self.messages.query.is_empty())
+            && self.editor.is_none()
+            && self.panel.is_none()
+            && self.confirm.is_none()
+            && !self.outlook_window
+        {
+            self.list(Folder::Inbox);
+        }
+    }
+
     pub(super) fn update_mail(&mut self, mut page: Messages, arrived: bool) {
         if self.paged
             || !self.messages.query.is_empty()
@@ -138,7 +169,8 @@ fn focus(ctx: &Context) {
 }
 
 impl Tray {
-    pub(super) fn update(&mut self, ctx: &Context, app: &mut Outlook) {
+    /// `elsewhere` counts unread mail in the other signed-in accounts.
+    pub(super) fn update(&mut self, ctx: &Context, app: &mut Outlook, elsewhere: usize) {
         if !app.prefs.tray || app.demo || app.smoke_test || app.screen == Screen::Welcome {
             if self.hidden {
                 // Without an icon there would be no way back to the window.
@@ -167,19 +199,15 @@ impl Tray {
             }
         }
         if let Some(icon) = &self.icon {
-            let unread = app
-                .messages
-                .folders
-                .iter()
-                .find(|f| f.folder == Folder::Inbox)
-                .and_then(|f| f.unread);
-            if unread != self.unread {
-                self.unread = unread;
-                let tip = unread.map_or_else(
-                    || "Rusty Outlook".into(),
-                    |n| format!("Rusty Outlook · {n} {}", t("unread")),
-                );
-                icon.set_tooltip(tip);
+            let unread = app.unread() + elsewhere;
+            if self.unread != Some(unread) {
+                self.unread = Some(unread);
+                icon.set_unread(unread > 0);
+                icon.set_tooltip(if unread == 0 {
+                    "Rusty Outlook".into()
+                } else {
+                    format!("Rusty Outlook · {unread} {}", t("unread"))
+                });
             }
         }
         let commands: Vec<_> = self.commands.iter().flat_map(|c| c.try_iter()).collect();
@@ -189,7 +217,7 @@ impl Tray {
     }
 
     /// Hides the window instead of closing it while the tray icon can bring it back.
-    pub(super) fn catch_close(&mut self, ctx: &Context, app: &Outlook) {
+    pub(super) fn catch_close(&mut self, ctx: &Context, app: &mut Outlook) {
         if !ctx.input(|i| i.viewport().close_requested()) {
             return;
         }
@@ -207,6 +235,7 @@ impl Tray {
         ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         hide(ctx);
         self.hidden = true;
+        app.watch_inbox();
     }
 
     pub(super) fn run(&mut self, ctx: &Context, app: &mut Outlook, id: &str) {
@@ -247,17 +276,17 @@ mod tests {
         let mut app = Outlook::new(&ctx, Launch::Demo);
         finish(&mut app);
         let mut tray = Tray::default();
-        tray.update(&ctx, &mut app);
+        tray.update(&ctx, &mut app, 0);
         assert!(tray.icon.is_none());
         app.demo = false;
-        tray.update(&ctx, &mut app);
+        tray.update(&ctx, &mut app, 0);
         assert!(tray.icon.is_some());
         app.prefs.swedish = true;
-        tray.update(&ctx, &mut app);
+        tray.update(&ctx, &mut app, 0);
         assert!(tray.icon.is_some());
         assert_eq!(tray.language, Some(true));
         app.prefs.tray = false;
-        tray.update(&ctx, &mut app);
+        tray.update(&ctx, &mut app, 0);
         assert!(tray.icon.is_none());
     }
 
@@ -296,7 +325,7 @@ mod tests {
         finish(&mut app);
         app.demo = false;
         let mut tray = Tray::default();
-        tray.update(&ctx, &mut app);
+        tray.update(&ctx, &mut app, 0);
         let (commands, seen) = close(&ctx, &mut tray, &mut app);
         assert!(commands.contains(&ViewportCommand::CancelClose));
         assert!(tray.hidden && !seen);
@@ -313,12 +342,40 @@ mod tests {
         // Losing the icon, for example when the session ends, brings the window back.
         app.screen = Screen::Welcome;
         assert!(tray.hidden);
-        let output = ctx.run(Default::default(), |ctx| tray.update(ctx, &mut app));
+        let output = ctx.run(Default::default(), |ctx| tray.update(ctx, &mut app, 0));
         assert!(output
             .viewport_output
             .into_values()
             .any(|v| v.commands.contains(&ViewportCommand::Visible(true))));
         assert!(!tray.hidden && tray.icon.is_none());
+    }
+
+    #[test]
+    fn unread_mail_is_counted_and_hiding_returns_to_the_inbox() {
+        let ctx = Context::default();
+        let mut app = Outlook::new(&ctx, Launch::Demo);
+        finish(&mut app);
+        let inbox = |app: &mut Outlook, count| {
+            for entry in &mut app.messages.folders {
+                if entry.folder == Folder::Inbox {
+                    entry.unread = count;
+                }
+            }
+        };
+        inbox(&mut app, Some(3));
+        assert_eq!(app.unread(), 3);
+        inbox(&mut app, None);
+        app.messages.items.iter_mut().for_each(|m| m.is_read = true);
+        assert_eq!(app.unread(), 0);
+        app.messages.items[0].is_read = false;
+        assert_eq!(app.unread(), 1);
+        app.watch_inbox();
+        assert!(app.busy.is_none(), "the inbox is already watched");
+        app.messages.query = "plan".into();
+        assert_eq!(app.unread(), 0);
+        app.watch_inbox();
+        finish(&mut app);
+        assert!(app.messages.query.is_empty() && app.messages.folder == Folder::Inbox);
     }
 
     #[test]
