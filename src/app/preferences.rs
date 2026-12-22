@@ -13,6 +13,7 @@ pub(super) struct Preferences {
     pub reminder: u32,
     pub undo: u32,
     pub tray: bool,
+    pub close_to_tray: bool,
 }
 
 impl Default for Preferences {
@@ -25,6 +26,7 @@ impl Default for Preferences {
             reminder: 15,
             undo: 10,
             tray: true,
+            close_to_tray: true,
         }
     }
 }
@@ -110,6 +112,13 @@ impl Outlook {
                     ui.label(label(t("Desktop")));
                     ui.checkbox(&mut self.prefs.notifications, t("Notify me about new mail"));
                     ui.checkbox(&mut self.prefs.tray, t("Show the system tray icon"));
+                    ui.add_enabled(
+                        self.prefs.tray,
+                        Checkbox::new(
+                            &mut self.prefs.close_to_tray,
+                            t("Keep running in the tray when I close the window"),
+                        ),
+                    );
                     ui.horizontal_wrapped(|ui| {
                         ui.label(t("Meeting reminders"));
                         for min in [0, 5, 10, 15, 30, 60] {

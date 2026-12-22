@@ -1,7 +1,7 @@
 use super::{style::t, Folder, Messages, Outlook, Request, Screen};
 use crate::calendar::{monday, Appointment};
 use chrono::{DateTime, Local};
-use eframe::egui::{Context, ViewportCommand};
+use eframe::egui::{Context, ViewportCommand, ViewportEvent};
 use std::collections::HashSet;
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
@@ -118,9 +118,25 @@ pub(super) struct Tray {
     commands: Option<mpsc::Receiver<String>>,
     language: Option<bool>,
     unread: Option<usize>,
+    hidden: bool,
+    quitting: bool,
+}
+
+// Wayland can't hide a window, so it is minimized there instead.
+fn hide(ctx: &Context) {
+    let wayland = cfg!(target_os = "linux")
+        && ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
+            .iter()
+            .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()));
+    ctx.send_viewport_cmd(if wayland {
+        ViewportCommand::Minimized(true)
+    } else {
+        ViewportCommand::Visible(false)
+    });
 }
 
 fn focus(ctx: &Context) {
+    ctx.send_viewport_cmd(ViewportCommand::Visible(true));
     ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
     ctx.send_viewport_cmd(ViewportCommand::Focus);
 }
@@ -147,6 +163,7 @@ impl Tray {
             .with_icon(Icon::from_rgba(image.into_raw(), width, height)?)
             .build()?;
         let (sender, commands) = mpsc::channel();
+        let clicks = sender.clone();
         let wake = ctx.clone();
         MenuEvent::set_event_handler(Some(Arc::new(move |event| {
             let _ = sender.send(event.id.0);
@@ -162,7 +179,7 @@ impl Tray {
                     ..
                 }
             ) {
-                focus(&wake);
+                let _ = clicks.send("show".into());
                 wake.request_repaint();
             }
         }));
@@ -171,6 +188,10 @@ impl Tray {
 
     pub(super) fn update(&mut self, ctx: &Context, app: &mut Outlook) {
         if !app.prefs.tray || app.demo || app.smoke_test || app.screen == Screen::Welcome {
+            if self.hidden {
+                // Without an icon there would be no way back to the window.
+                focus(ctx);
+            }
             if self.language.is_some() {
                 *self = Self::default();
             }
@@ -204,25 +225,52 @@ impl Tray {
                 let _ = icon.set_tooltip(Some(tip));
             }
         }
-        if let Some(commands) = &self.commands {
-            for id in commands.try_iter() {
-                focus(ctx);
-                if id == "quit" {
-                    ctx.send_viewport_cmd(ViewportCommand::Close);
-                } else if app.busy.is_none()
-                    && app.editor.is_none()
-                    && app.panel.is_none()
-                    && app.confirm.is_none()
-                    && !app.outlook_window
-                    && !app.show_accounts
-                    && !app.show_preferences
-                {
-                    match id.as_str() {
-                        "mail" => app.list(Folder::Inbox),
-                        "calendar" => app.request(Request::Week(Local::now().date_naive())),
-                        _ => (),
-                    }
-                }
+        let commands: Vec<_> = self.commands.iter().flat_map(|c| c.try_iter()).collect();
+        for id in commands {
+            self.run(ctx, app, &id);
+        }
+    }
+
+    /// Hides the window instead of closing it while the tray icon can bring it back.
+    pub(super) fn catch_close(&mut self, ctx: &Context, app: &Outlook) {
+        if !ctx.input(|i| i.viewport().close_requested()) {
+            return;
+        }
+        let quitting = std::mem::take(&mut self.quitting) || app.closing;
+        if quitting || self.icon.is_none() || !app.prefs.tray || !app.prefs.close_to_tray {
+            return;
+        }
+        // The rest of the frame must not see the request, or it would ask about unsaved edits.
+        ctx.input_mut(|i| {
+            let id = i.raw.viewport_id;
+            if let Some(viewport) = i.raw.viewports.get_mut(&id) {
+                viewport.events.retain(|e| *e != ViewportEvent::Close);
+            }
+        });
+        ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+        hide(ctx);
+        self.hidden = true;
+    }
+
+    pub(super) fn run(&mut self, ctx: &Context, app: &mut Outlook, id: &str) {
+        focus(ctx);
+        self.hidden = false;
+        if id == "quit" {
+            self.quitting = true;
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        } else if app.screen != Screen::Welcome
+            && app.busy.is_none()
+            && app.editor.is_none()
+            && app.panel.is_none()
+            && app.confirm.is_none()
+            && !app.outlook_window
+            && !app.show_accounts
+            && !app.show_preferences
+        {
+            match id {
+                "mail" => app.list(Folder::Inbox),
+                "calendar" => app.request(Request::Week(Local::now().date_naive())),
+                _ => (),
             }
         }
     }
@@ -254,6 +302,66 @@ mod tests {
         app.prefs.tray = false;
         tray.update(&ctx, &mut app);
         assert!(tray.icon.is_none());
+    }
+
+    fn close(ctx: &Context, tray: &mut Tray, app: &mut Outlook) -> (Vec<ViewportCommand>, bool) {
+        let mut input = eframe::egui::RawInput::default();
+        let viewport = input.viewports.entry(input.viewport_id).or_default();
+        viewport.events.push(ViewportEvent::Close);
+        let mut seen = false;
+        let output = ctx.run(input, |ctx| {
+            tray.catch_close(ctx, app);
+            seen = ctx.input(|i| i.viewport().close_requested());
+        });
+        let commands = output
+            .viewport_output
+            .into_values()
+            .flat_map(|v| v.commands);
+        (commands.collect(), seen)
+    }
+
+    #[test]
+    fn closing_without_a_tray_icon_still_quits() {
+        let ctx = Context::default();
+        let mut app = Outlook::new(&ctx, Launch::Demo);
+        let mut tray = Tray::default();
+        assert!(app.prefs.close_to_tray);
+        assert_eq!(close(&ctx, &mut tray, &mut app), (vec![], true));
+        assert!(!tray.hidden);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires an isolated session bus"]
+    fn closing_hides_to_the_tray_until_quit() {
+        let ctx = Context::default();
+        let mut app = Outlook::new(&ctx, Launch::Demo);
+        finish(&mut app);
+        app.demo = false;
+        let mut tray = Tray::default();
+        tray.update(&ctx, &mut app);
+        let (commands, seen) = close(&ctx, &mut tray, &mut app);
+        assert!(commands.contains(&ViewportCommand::CancelClose));
+        assert!(tray.hidden && !seen);
+        // Quit closes for real, once: a cancelled quit goes back to hiding.
+        tray.run(&ctx, &mut app, "quit");
+        assert!(!tray.hidden);
+        assert!(close(&ctx, &mut tray, &mut app).1);
+        assert!(!close(&ctx, &mut tray, &mut app).1);
+        app.closing = true;
+        assert!(close(&ctx, &mut tray, &mut app).1);
+        app.closing = false;
+        app.prefs.close_to_tray = false;
+        assert!(close(&ctx, &mut tray, &mut app).1);
+        // Losing the icon, for example when the session ends, brings the window back.
+        app.screen = Screen::Welcome;
+        assert!(tray.hidden);
+        let output = ctx.run(Default::default(), |ctx| tray.update(ctx, &mut app));
+        assert!(output
+            .viewport_output
+            .into_values()
+            .any(|v| v.commands.contains(&ViewportCommand::Visible(true))));
+        assert!(!tray.hidden && tray.icon.is_none());
     }
 
     #[test]

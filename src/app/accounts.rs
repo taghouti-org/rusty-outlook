@@ -1,20 +1,33 @@
 use super::{style::*, Launch, Outlook, Screen, Settings, Start};
+use crate::instance::Instance;
 use eframe::egui;
+use std::sync::mpsc;
 
 pub struct Desktop {
     active: Outlook,
     others: Vec<Outlook>,
     saved: Vec<Settings>,
     tray: super::desktop::Tray,
+    launches: Option<mpsc::Receiver<&'static str>>,
 }
 
 impl Desktop {
-    pub fn new(ctx: &egui::Context, launch: Launch) -> Self {
+    pub fn new(ctx: &egui::Context, launch: Launch, instance: Option<Instance>) -> Self {
+        let launches = instance.map(|instance| {
+            let (sender, launches) = mpsc::channel();
+            let wake = ctx.clone();
+            instance.listen(move |view| {
+                let _ = sender.send(view);
+                wake.request_repaint();
+            });
+            launches
+        });
         Self {
             active: Outlook::new(ctx, launch),
             others: Vec::new(),
             saved: Vec::new(),
             tray: Default::default(),
+            launches,
         }
     }
 
@@ -123,10 +136,16 @@ impl eframe::App for Desktop {
             app.poll();
             app.check_reminders(ctx);
         }
+        self.tray.catch_close(ctx, &self.active);
         let menu = self.active.show_accounts;
         self.active.update(ctx, frame);
         self.active.check_reminders(ctx);
         self.tray.update(ctx, &mut self.active);
+        if let Some(launches) = &self.launches {
+            for view in launches.try_iter() {
+                self.tray.run(ctx, &mut self.active, view);
+            }
+        }
         if self.active.show_accounts {
             if !menu {
                 self.saved = Settings::saved_accounts();
@@ -144,7 +163,7 @@ mod tests {
     #[test]
     fn switching_accounts_keeps_workers_and_views_independent() {
         let ctx = egui::Context::default();
-        let mut desktop = Desktop::new(&ctx, Launch::Demo);
+        let mut desktop = Desktop::new(&ctx, Launch::Demo, None);
         finish(&mut desktop.active);
         desktop.active.filter = "first mailbox only".to_owned();
         let mut next = Outlook::new(&ctx, Launch::Demo);

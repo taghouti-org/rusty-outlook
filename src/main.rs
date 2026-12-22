@@ -3,6 +3,7 @@
 mod app;
 mod calendar;
 mod demo;
+mod instance;
 mod mail;
 mod mcp;
 mod offline;
@@ -60,6 +61,22 @@ fn main() -> anyhow::Result<()> {
         Some("--accounts") => Launch::Accounts,
         _ => anyhow::bail!("Unknown launch option. Run rusty-outlook --help for usage."),
     };
+    let mut instance = None;
+    if !matches!(launch, Launch::Demo | Launch::SmokeTest) {
+        // Starting still works when this fails, only without reusing an open window.
+        if let Ok(dir) = session::config_dir() {
+            match instance::Instance::claim(&dir) {
+                Ok(None) if matches!(launch, Launch::Normal | Launch::Calendar) => {
+                    match instance::show_running(&dir, launch == Launch::Calendar) {
+                        Ok(()) => return Ok(()),
+                        Err(error) => eprintln!("Could not reach the open window: {error:#}"),
+                    }
+                }
+                Ok(claimed) => instance = claimed,
+                Err(error) => eprintln!("Could not check for an open window: {error:#}"),
+            }
+        }
+    }
     let icon = eframe::icon_data::from_png_bytes(ICON_PNG)?;
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -72,7 +89,7 @@ fn main() -> anyhow::Result<()> {
     eframe::run_native(
         "Rusty Outlook",
         options,
-        Box::new(move |cc| Ok(Box::new(app::Desktop::new(&cc.egui_ctx, launch)))),
+        Box::new(move |cc| Ok(Box::new(app::Desktop::new(&cc.egui_ctx, launch, instance)))),
     )
     .map_err(|error| anyhow::anyhow!("{error}"))
 }

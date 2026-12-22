@@ -86,6 +86,9 @@ pub fn t(key: &str) -> &str {
         "Off" => "Av",
         "Done" => "Klar",
         "Show the system tray icon" => "Visa ikonen i meddelandefältet",
+        "Keep running in the tray when I close the window" => {
+            "Fortsätt köra i meddelandefältet när jag stänger fönstret"
+        }
         "Close" => "Stäng",
         "Cancel" => "Avbryt",
         "Create" => "Skapa",
