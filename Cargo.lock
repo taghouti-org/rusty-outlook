@@ -3062,6 +3062,7 @@ dependencies = [
  "email_address",
  "getrandom 0.4.4",
  "image",
+ "ksni",
  "libc",
  "notify-rust",
  "rfd",
@@ -3750,7 +3751,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c4ea5f492c12baa44222dfec8412992f5f5ddec759282c5d270e52ab0211ebd"
 dependencies = [
  "crossbeam-channel",
- "ksni",
  "muda",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",

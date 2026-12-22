@@ -17,7 +17,6 @@ email_address = { version = "0.2", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png"] }
 rfd = "0.15"
 notify-rust = "4.18"
-tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 getrandom = "0.4"
 rmcp = { version = "3.16", default-features = false, features = ["macros", "server", "transport-streamable-http-server"] }
@@ -29,6 +28,9 @@ tempfile = "3"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+tray-icon = { version = "0.28", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation"] }
@@ -44,6 +46,8 @@ eframe = { version = "0.31", default-features = false, features = ["default_font
 
 [target.'cfg(not(any(windows, target_os = "macos")))'.dependencies]
 eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+# Used directly because tray-icon can't name the app's own symbolic icon.
+ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
 
 [dev-dependencies]
 tiny_http = "0.12"

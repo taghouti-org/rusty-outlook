@@ -3,12 +3,8 @@ use crate::calendar::{monday, Appointment};
 use chrono::{DateTime, Local};
 use eframe::egui::{Context, ViewportCommand, ViewportEvent};
 use std::collections::HashSet;
-use std::sync::{mpsc, Arc};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
-use tray_icon::{
-    menu::{Menu, MenuEvent, MenuItem},
-    Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
-};
 
 #[derive(Default)]
 pub(super) struct Reminders {
@@ -114,8 +110,8 @@ impl Outlook {
 
 #[derive(Default)]
 pub(super) struct Tray {
-    icon: Option<TrayIcon>,
-    commands: Option<mpsc::Receiver<String>>,
+    icon: Option<super::tray::Icon>,
+    commands: Option<mpsc::Receiver<&'static str>>,
     language: Option<bool>,
     unread: Option<usize>,
     hidden: bool,
@@ -142,50 +138,6 @@ fn focus(ctx: &Context) {
 }
 
 impl Tray {
-    fn create(ctx: &Context) -> anyhow::Result<(TrayIcon, mpsc::Receiver<String>)> {
-        let menu = Menu::new();
-        for (id, name) in [
-            ("show", "Open Rusty Outlook"),
-            ("mail", "Mail"),
-            ("calendar", "Calendar"),
-            ("quit", "Quit"),
-        ] {
-            menu.append(&MenuItem::with_id(id, t(name), true, None))?;
-        }
-        let image = image::load_from_memory(crate::ICON_PNG)?
-            .thumbnail(32, 32)
-            .to_rgba8();
-        let (width, height) = image.dimensions();
-        let icon = TrayIconBuilder::new()
-            .with_tooltip("Rusty Outlook")
-            .with_menu_on_left_click(false)
-            .with_menu(Box::new(menu))
-            .with_icon(Icon::from_rgba(image.into_raw(), width, height)?)
-            .build()?;
-        let (sender, commands) = mpsc::channel();
-        let clicks = sender.clone();
-        let wake = ctx.clone();
-        MenuEvent::set_event_handler(Some(Arc::new(move |event| {
-            let _ = sender.send(event.id.0);
-            wake.request_repaint();
-        })));
-        let wake = ctx.clone();
-        TrayIconEvent::set_event_handler(Some(move |event| {
-            if matches!(
-                event,
-                TrayIconEvent::Click {
-                    button: MouseButton::Left,
-                    button_state: MouseButtonState::Up,
-                    ..
-                }
-            ) {
-                let _ = clicks.send("show".into());
-                wake.request_repaint();
-            }
-        }));
-        Ok((icon, commands))
-    }
-
     pub(super) fn update(&mut self, ctx: &Context, app: &mut Outlook) {
         if !app.prefs.tray || app.demo || app.smoke_test || app.screen == Screen::Welcome {
             if self.hidden {
@@ -201,8 +153,13 @@ impl Tray {
             self.language = Some(app.prefs.swedish);
             self.icon = None;
             self.unread = None;
-            match Self::create(ctx) {
-                Ok((icon, commands)) => {
+            let (sender, commands) = mpsc::channel();
+            let wake = ctx.clone();
+            match super::tray::Icon::new(move |id| {
+                let _ = sender.send(id);
+                wake.request_repaint();
+            }) {
+                Ok(icon) => {
                     self.icon = Some(icon);
                     self.commands = Some(commands);
                 }
@@ -222,12 +179,12 @@ impl Tray {
                     || "Rusty Outlook".into(),
                     |n| format!("Rusty Outlook · {n} {}", t("unread")),
                 );
-                let _ = icon.set_tooltip(Some(tip));
+                icon.set_tooltip(tip);
             }
         }
         let commands: Vec<_> = self.commands.iter().flat_map(|c| c.try_iter()).collect();
         for id in commands {
-            self.run(ctx, app, &id);
+            self.run(ctx, app, id);
         }
     }
 

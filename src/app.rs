@@ -13,6 +13,7 @@ mod preferences;
 mod rich;
 mod search;
 mod style;
+mod tray;
 mod view;
 mod welcome;
 
